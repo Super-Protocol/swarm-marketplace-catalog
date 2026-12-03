@@ -58,7 +58,7 @@ gateway:
   image:
     registry: ghcr.io
     repository: super-protocol/confidential-s3/gateway
-    digest: sha256:a7cf9ed56f79cd9f5a35f8ff66b6b11ec261620d76b6c39e51cbd91a0d9c1191
+    digest: sha256:80482393919d11cd613289814bc7dcdab242570a69acb93cc0c7fc3890adc36c
     tag: ""
     pullPolicy: IfNotPresent
   replicaCount: 1
@@ -108,7 +108,7 @@ api:
   image:
     registry: ghcr.io
     repository: super-protocol/confidential-s3/api
-    digest: sha256:99bb3193982551c76e687f65a32d9ecce1beb3f63c58eb6502b52ed701f98252
+    digest: sha256:0dd3ac706197870d293c37a20aa40f501a6ef580757ad7e57fb939f3d9338e01
     tag: ""
     pullPolicy: IfNotPresent
   replicaCount: 1
@@ -150,7 +150,7 @@ console:
   image:
     registry: ghcr.io
     repository: super-protocol/confidential-s3/console
-    digest: sha256:2157650a08c26348d34e68475b847e2c08fb0e78c85039ceb050567403341ba7
+    digest: sha256:6f49165b160aa9991c1e67602027b91cd277be42d9e3102ef87193e8b6471366
     tag: ""
     pullPolicy: IfNotPresent
   replicaCount: 1
