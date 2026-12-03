@@ -281,15 +281,35 @@ components:
       repoUrl: https://super-protocol.github.io/swarm-marketplace-catalog/charts
       chart: confidential-s3
       version: "0.1.6"
-    # Published from `develop` at 8c0c4b6 by release run 47144878340, also tagged
-    # `develop-8c0c4b6`. That is the Object Lock train (SUP-990): ADR-002's whole
+    # Published from `develop` at b410a19 by release run 47169697036, also tagged
+    # `develop-b410a19`. That is the Object Lock train (SUP-990): ADR-002's whole
     # verb surface, the enforcement behind it, the single-version presentation a
     # backup tool gates on, and the console that sets a retention — SUP-991
-    # through SUP-995 — plus the two client-facing defects stage 4 found before
-    # any of it shipped: SUP-999 (`aws s3 cp` with the CLI's own default checksum
-    # framing, which used to fail on `internal` and `external` buckets) and
-    # SUP-1000 (a `max-keys=0` listing reported truncated with no token to
-    # resume from).
+    # through SUP-995 — plus the four client-visible defects found before any of
+    # it shipped, each of which a real client walks into rather than an exotic
+    # one:
+    #
+    #   SUP-999   `aws s3 cp` failed on `internal` and `external` buckets under
+    #             the AWS CLI's own default checksum framing.
+    #   SUP-1000  a `max-keys=0` listing answered truncated with no continuation
+    #             token, so a client paging until the flag cleared never finished.
+    #   SUP-1001  `If-Match`, `If-None-Match` and the two date conditions were
+    #             ignored on `external_encrypted` and only partly honoured on the
+    #             plaintext modes, because Garage states them and does not read
+    #             them. A condition that is ignored hands back bytes the client
+    #             said it did not want.
+    #   SUP-1006  the half of that found while fixing it: a version-qualified
+    #             read was held to its version by an `If-Match` Garage ignores, so
+    #             an overwrite landing in the one hop between the version check and
+    #             the read was served under the id it replaced. The gateway now
+    #             judges its own condition against the ETag the answer carries.
+    #
+    # The cut is deliberate: SUP-1002 (`ListMultipartUploads` does not paginate on
+    # an encrypted bucket) and SUP-998 (abandoned upload intents are not swept)
+    # ship after this train. Neither is reachable by an ordinary client — the
+    # first needs a thousand uploads in flight on one bucket, the second costs
+    # storage and nothing else — and the first is published as a known limitation
+    # rather than left to be discovered.
     #
     # Each digest below is the one that run printed in its summary, cross-checked
     # against the build-provenance attestation it pushed with it:
@@ -303,11 +323,11 @@ components:
     # evidence exists to make impossible.
     images:
       - name: ghcr.io/super-protocol/confidential-s3/gateway
-        digest: sha256:783cc266a7f87f3f189c20bd9aec2b64fd0d707fa6ca898c565d6559f5370ed0
+        digest: sha256:80482393919d11cd613289814bc7dcdab242570a69acb93cc0c7fc3890adc36c
       - name: ghcr.io/super-protocol/confidential-s3/api
-        digest: sha256:c35b09580bfbcf09169247be8035c906896ba3a7f6d436e4dbf975df300bc691
+        digest: sha256:0dd3ac706197870d293c37a20aa40f501a6ef580757ad7e57fb939f3d9338e01
       - name: ghcr.io/super-protocol/confidential-s3/console
-        digest: sha256:f4c9366b3182ecbc33d2805057004cb7b1c435243f5c162aafc8cb279a07d113
+        digest: sha256:6f49165b160aa9991c1e67602027b91cd277be42d9e3102ef87193e8b6471366
       - name: dxflrs/garage
         digest: sha256:a5706cf1f3d7b349ac5133ec59ad8181b709270b75e5f2fa7b3e1a5c07d67137
       - name: docker.io/bitnamilegacy/postgresql
