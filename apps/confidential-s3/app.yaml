@@ -4,8 +4,30 @@ kind: AppDefinition
 metadata:
   name: confidential-s3
   title: Confidential S3
-  description: S3-compatible object storage that runs in a confidential environment, with a console for buckets, keys and access. Objects can be kept in the deployment's own engine, passed through to a storage you already have, or encrypted so that only this deployment can read them.
-  version: "0.1.10"
+  # One paragraph, no blank lines: every other listing's description is a single
+  # flow of text, and the card has no markdown. The two limitations ADR-002 §11
+  # publishes are in here rather than only in the docs, because this is the text
+  # somebody reads before they decide to trust the feature. The third one — one
+  # version per key — is in the `objectLockNote` output, which is what an
+  # operator reads once the deployment exists.
+  description: >-
+    S3-compatible object storage that runs in a confidential environment, with a console for
+    buckets, keys and access. Objects can be kept in the deployment's own engine, passed through
+    to a storage you already have, or encrypted so that only this deployment can read them.
+    A bucket can also be created with Object Lock on: write-once retention in GOVERNANCE or
+    COMPLIANCE mode, legal hold, and a governance bypass that needs its own grant — the AWS
+    verbs and headers, so `aws`, `mc`, the SDKs and backup software drive it unmodified, and the
+    refusals are the gateway's own, decided inside the confidential environment by the version
+    the signed evidence names. Two limits worth knowing before you rely on it. An `external`
+    bucket's protection ends where the gateway's monopoly ends: everything arriving through this
+    deployment is refused, and whoever holds the credentials to the storage you registered can
+    still delete the objects directly — an `internal` bucket has no second path to the bytes,
+    and an `external_encrypted` one sits in between, because the backend cannot read the object
+    names to single one out but can still delete the whole prefix. And Object Lock protects
+    objects, not the deployment: the locks live in this deployment's database beside the
+    encryption keys, so destroying the deployment destroys both. It is not AWS COMPLIANCE mode's
+    "not even the account root"; back up accordingly.
+  version: "0.1.11"
   category: storage
   sourceRepo: https://github.com/Super-Protocol/confidential-s3
   license: Apache-2.0
@@ -14,6 +36,9 @@ metadata:
     - s3
     - object-storage
     - encryption
+    - object-lock
+    - worm
+    - retention
     - attestation
     - confidential-computing
 
@@ -255,17 +280,19 @@ components:
       type: helm
       repoUrl: https://super-protocol.github.io/swarm-marketplace-catalog/charts
       chart: confidential-s3
-      version: "0.1.5"
-    # Published from `develop` at 9680c68 — the commit that closed SUP-134, and
-    # so the first one carrying all four of SUP-126 (a credential the console
-    # can mint for an attested caller), SUP-127 (the evidence fetch refusing
-    # internal targets), SUP-133 (simple mode matching the digest a real Swarm
-    # cloud nests under `clusterSpace`) and SUP-134 (a cap on the evidence
-    # response body the gateway will read, so a caller-chosen endpoint cannot
-    # hold its memory open) — by release run 44056723520, also tagged `build11`
-    # and `develop-9680c68`. Each digest below is the one that run printed in
-    # its summary, cross-checked against the build-provenance attestation it
-    # pushed with it:
+      version: "0.1.6"
+    # Published from `develop` at 8c0c4b6 by release run 47144878340, also tagged
+    # `develop-8c0c4b6`. That is the Object Lock train (SUP-990): ADR-002's whole
+    # verb surface, the enforcement behind it, the single-version presentation a
+    # backup tool gates on, and the console that sets a retention — SUP-991
+    # through SUP-995 — plus the two client-facing defects stage 4 found before
+    # any of it shipped: SUP-999 (`aws s3 cp` with the CLI's own default checksum
+    # framing, which used to fail on `internal` and `external` buckets) and
+    # SUP-1000 (a `max-keys=0` listing reported truncated with no token to
+    # resume from).
+    #
+    # Each digest below is the one that run printed in its summary, cross-checked
+    # against the build-provenance attestation it pushed with it:
     #
     #   gh attestation verify oci://ghcr.io/super-protocol/confidential-s3/<name>@<digest> \
     #     --repo Super-Protocol/confidential-s3
@@ -276,11 +303,11 @@ components:
     # evidence exists to make impossible.
     images:
       - name: ghcr.io/super-protocol/confidential-s3/gateway
-        digest: sha256:a7cf9ed56f79cd9f5a35f8ff66b6b11ec261620d76b6c39e51cbd91a0d9c1191
+        digest: sha256:783cc266a7f87f3f189c20bd9aec2b64fd0d707fa6ca898c565d6559f5370ed0
       - name: ghcr.io/super-protocol/confidential-s3/api
-        digest: sha256:99bb3193982551c76e687f65a32d9ecce1beb3f63c58eb6502b52ed701f98252
+        digest: sha256:c35b09580bfbcf09169247be8035c906896ba3a7f6d436e4dbf975df300bc691
       - name: ghcr.io/super-protocol/confidential-s3/console
-        digest: sha256:2157650a08c26348d34e68475b847e2c08fb0e78c85039ceb050567403341ba7
+        digest: sha256:f4c9366b3182ecbc33d2805057004cb7b1c435243f5c162aafc8cb279a07d113
       - name: dxflrs/garage
         digest: sha256:a5706cf1f3d7b349ac5133ec59ad8181b709270b75e5f2fa7b3e1a5c07d67137
       - name: docker.io/bitnamilegacy/postgresql
@@ -364,34 +391,50 @@ outputs:
     type: string
     value: "A service account's secret key is shown once, when it is issued. Only its salt is stored, so there is no screen that can show it again — rotate the key if it is lost."
 
+  # The third limitation ADR-002 publishes, which the card's description has no
+  # room for and which only matters once somebody is actually using the feature:
+  # a lock-enabled bucket holds one version per key. It belongs here rather than
+  # in the description because this is the text an operator reads with the
+  # endpoint in front of them, next to the client setup above.
+  - id: objectLockNote
+    title: Object Lock
+    type: string
+    value: "Turn it on when you create a bucket — it cannot be added afterwards, which is AWS's restriction kept so clients behave. The form also takes a default retention rule and a ceiling on how long any single lock may run; the ceiling can be raised later and never lowered. A key needs lock_read to see a lock, lock_write to set one, and lock_bypass — granted separately, on purpose — to shorten or lift a GOVERNANCE retention. COMPLIANCE cannot be shortened by anyone through this API. A locked bucket holds exactly one version per key, so there are no delete markers and no earlier state to recover: a delete is permanent, and is refused outright while the object is locked. That last part is the whole point, and it is the one place a client will see a 403 where AWS would have answered 200."
+
 evidence:
-  # `expectedDigest` is deliberately absent on this version, and the value 0.1.9
-  # carried is gone rather than kept: it was measured on chart 0.1.1, and four
-  # things have changed what a deployment renders since. The three images are new
-  # ones (SUP-126 / SUP-127 / SUP-133 / SUP-134), chart 0.1.3 rewrote every
-  # container's requests and limits, 0.1.4 put the bootstrap Job on the
-  # cluster-space LimitRange floor (SUP-238), and the chart version itself
-  # reaches the manifests as the `helm.sh/chart` label on every object. Carrying
-  # the old number forward would have been a published claim that no deployment
-  # could ever match — worse than none, because the marketplace shows it beside
-  # the digest a deployment actually published. 0.1.9 carried it only because the
-  # LimitRange release bumped the listing without touching this block.
+  # `expectedDigest` is still absent on this version, and that is a decision with a
+  # reason rather than an omission — the same reason 0.1.10 recorded, re-checked
+  # against what this release changes.
   #
-  # What is left to do is the ordinary procedure, the same one 0.1.1 → 0.1.2 went
-  # through: deploy this version twice as two different consumers, read each
-  # published evidence from the cloud, confirm the two digests agree, and declare
-  # that value in the next version. Adding the field changes nothing that is
-  # rendered, so the digest measured on this version stays valid for the version
-  # that declares it.
+  # What it takes is the ordinary procedure, unchanged since 0.1.1 → 0.1.2: deploy
+  # this version twice as two different consumers on a connected Swarm cloud, read
+  # each published evidence from the cloud, confirm the two digests agree, and
+  # declare the value. It cannot be derived from a render — a cluster defaults
+  # fields no template writes — so it costs two deployments and nothing less.
   #
-  # The exclusions below are a property of the chart rather than of a
-  # measurement: they name the three fields that carry the hostname the operator
-  # chose, which is the only thing left that differs between two deployments.
-  # The chart carries each of them as a `swarm.io/exclude-evidence-fields`
-  # annotation on the object that holds it; they are repeated here because this
-  # is what the marketplace reads to show them beside the digest,
-  # and a digest displayed next to "no exclusions" answers the only question that
-  # matters about it wrongly.
+  # Why not in this pull request: every digest below is pinned to the image set
+  # the release run built, and the image set is what the number describes. A digest
+  # measured before the pins are final is a number for software this version does
+  # not ship, which is worse than none, because the marketplace shows it beside the
+  # digest a deployment actually published. So the measurement belongs to the stand
+  # verification of THIS pinned train — QA deploys this version twice there, reads
+  # both published evidences, and 0.1.12 declares the number if they agree. Adding
+  # that one field changes nothing that is rendered, so a digest measured on this
+  # version stays valid for the version that declares it.
+  #
+  # The field is not load-bearing for this listing today: it has no `data` slot, so
+  # `gated_digest.py` does not require one, and no gatekeeper admits or refuses a
+  # deployment of it on the strength of a declared number. It is a claim on the
+  # listing page, and an unmeasured claim there is the one thing not worth
+  # publishing.
+  #
+  # The exclusions below are a property of the chart rather than of a measurement:
+  # they name the three fields that carry the hostname the operator chose, which is
+  # the only thing left that differs between two deployments. The chart carries each
+  # of them as a `swarm.io/exclude-evidence-fields` annotation on the object that
+  # holds it; they are repeated here because this is what the marketplace reads to
+  # show them beside the digest, and a digest displayed next to "no exclusions"
+  # answers the only question that matters about it wrongly.
   exclude:
     - match: { kind: Ingress, name: confidential-s3-console }
       fields:
