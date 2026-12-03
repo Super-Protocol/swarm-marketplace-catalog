@@ -27,7 +27,7 @@ metadata:
     objects, not the deployment: the locks live in this deployment's database beside the
     encryption keys, so destroying the deployment destroys both. It is not AWS COMPLIANCE mode's
     "not even the account root"; back up accordingly.
-  version: "0.1.11"
+  version: "0.1.12"
   category: storage
   sourceRepo: https://github.com/Super-Protocol/confidential-s3
   license: Apache-2.0
@@ -422,33 +422,53 @@ outputs:
     value: "Turn it on when you create a bucket — it cannot be added afterwards, which is AWS's restriction kept so clients behave. The form also takes a default retention rule and a ceiling on how long any single lock may run; the ceiling can be raised later and never lowered. A key needs lock_read to see a lock, lock_write to set one, and lock_bypass — granted separately, on purpose — to shorten or lift a GOVERNANCE retention. COMPLIANCE cannot be shortened by anyone through this API. A locked bucket holds exactly one version per key, so there are no delete markers and no earlier state to recover: a delete is permanent, and is refused outright while the object is locked. That last part is the whole point, and it is the one place a client will see a 403 where AWS would have answered 200."
 
 evidence:
-  # `expectedDigest` is still absent on this version, and that is a decision with a
-  # reason rather than an omission — the same reason 0.1.10 recorded, re-checked
-  # against what this release changes.
+  # ---------------------------------------------------------------------------
+  # Measured, not derived. Three deployments of 0.1.11 — which renders exactly
+  # what this version renders — published the same digest.
   #
-  # What it takes is the ordinary procedure, unchanged since 0.1.1 → 0.1.2: deploy
-  # this version twice as two different consumers on a connected Swarm cloud, read
-  # each published evidence from the cloud, confirm the two digests agree, and
-  # declare the value. It cannot be derived from a render — a cluster defaults
-  # fields no template writes — so it costs two deployments and nothing less.
+  # The two the measurement rests on were created on the marketplace stand on
+  # 2026-12-03, into the connected cloud `azure-test.swarm.superprotocol.dev`, as
+  # two different consumers: organisations `big-pharma` and
+  # `cypress-bay-digestive`, two separate accounts, two cloud connections, two
+  # cluster spaces, two namespaces and two pairs of hostnames. Both published
+  # snapshots are **byte-identical** — 17 resources, 35,282 bytes,
+  # `sha256(snapshot) =
+  # d4debec04cef74b378ba382862b90f89f2e28b6685f4371da469061a11feaba9` on both —
+  # and the marketplace's own pre-apply `renderDigest` agreed
+  # (`3b6020554de2ecf4cc4b49d33bb31b8742f83b731290f9c1274a33a116ba3e31`).
   #
-  # Why not in this pull request: every digest below is pinned to the image set
-  # the release run built, and the image set is what the number describes. A digest
-  # measured before the pins are final is a number for software this version does
-  # not ship, which is worse than none, because the marketplace shows it beside the
-  # digest a deployment actually published. So the measurement belongs to the stand
-  # verification of THIS pinned train — QA deploys this version twice there, reads
-  # both published evidences, and 0.1.12 declares the number if they agree. Adding
-  # that one field changes nothing that is rendered, so a digest measured on this
-  # version stays valid for the version that declares it.
+  # Read from the cloud, not from a render:
+  # `GET <cloud baseUrl>/api/v1/deployments/<cloudDeploymentId>/evidence`, run
+  # inside `marketplace-api-1` so the encrypted access token never moved, and read
+  # twice per deployment — before and after the Object Lock acceptance runs — with
+  # the same answer each time. A third, independently created deployment (the
+  # Object Lock demonstration stand, organisation `big-pharma`) reports the same
+  # value, which is three creations rather than two.
   #
-  # The field is not load-bearing for this listing today: it has no `data` slot, so
-  # `gated_digest.py` does not require one, and no gatekeeper admits or refuses a
-  # deployment of it on the strength of a declared number. It is a claim on the
-  # listing page, and an unmeasured claim there is the one thing not worth
-  # publishing.
+  # **What this number proves, beyond two deployments agreeing.** The one value
+  # this listing renders that names its consumer is the control plane's first
+  # administrator, `api.bootstrap.adminEmail`, taken from `consumer.user.email`.
+  # It was genuinely different between the two deployments and the digest did not
+  # move — which is exactly the property the chart's `Secret` placement claims for
+  # it, now witnessed instead of argued. The same is true of the three generated
+  # credentials: they are per-deployment random values, and they live in a Secret
+  # whose data is not in the snapshot.
   #
-  # The exclusions below are a property of the chart rather than of a measurement:
+  # Declared on 0.1.12 rather than on 0.1.11, deliberately. The digest describes
+  # an image set and a chart, and 0.1.11's pins moved twice while it was in review
+  # (SUP-1001, then SUP-1006). A number measured before the pins are final is a
+  # published claim about software the version does not ship, which is worse than
+  # none — the marketplace shows it beside the digest a deployment actually
+  # published. Adding this one field changes nothing that is rendered, so the
+  # digest measured on 0.1.11 is the digest 0.1.12 produces: same chart 0.1.6,
+  # same five image digests, same values.
+  #
+  # What it costs to keep true: any change to the chart, to a pinned image or to
+  # what the values render re-measures this. That is two deployments, and it is
+  # the reason this field is not added speculatively.
+  expectedDigest: "507804568cf776c674a541163f0e56bf18ff155ea79cc2a8e06be9c89d5582d0"
+  # ---------------------------------------------------------------------------
+  # The exclusions are a property of the chart rather than of the measurement:
   # they name the three fields that carry the hostname the operator chose, which is
   # the only thing left that differs between two deployments. The chart carries each
   # of them as a `swarm.io/exclude-evidence-fields` annotation on the object that
