@@ -5,7 +5,7 @@ kind: Secret
 metadata:
   name: confidential-router-api
   labels:
-    helm.sh/chart: confidential-router-api-0.17.0
+    helm.sh/chart: confidential-router-api-0.18.0
     app.kubernetes.io/name: confidential-router-api
     app.kubernetes.io/instance: cr
     app.kubernetes.io/version: "0.4.1"
@@ -27,7 +27,7 @@ kind: ConfigMap
 metadata:
   name: confidential-router-api-public
   labels:
-    helm.sh/chart: confidential-router-api-0.17.0
+    helm.sh/chart: confidential-router-api-0.18.0
     app.kubernetes.io/name: confidential-router-api
     app.kubernetes.io/instance: cr
     app.kubernetes.io/version: "0.4.1"
@@ -71,7 +71,7 @@ kind: ConfigMap
 metadata:
   name: confidential-router-api
   labels:
-    helm.sh/chart: confidential-router-api-0.17.0
+    helm.sh/chart: confidential-router-api-0.18.0
     app.kubernetes.io/name: confidential-router-api
     app.kubernetes.io/instance: cr
     app.kubernetes.io/version: "0.4.1"
@@ -194,7 +194,7 @@ kind: Service
 metadata:
   name: confidential-router-api
   labels:
-    helm.sh/chart: confidential-router-api-0.17.0
+    helm.sh/chart: confidential-router-api-0.18.0
     app.kubernetes.io/name: confidential-router-api
     app.kubernetes.io/instance: cr
     app.kubernetes.io/version: "0.4.1"
@@ -217,7 +217,7 @@ kind: Deployment
 metadata:
   name: confidential-router-api
   labels:
-    helm.sh/chart: confidential-router-api-0.17.0
+    helm.sh/chart: confidential-router-api-0.18.0
     app.kubernetes.io/name: confidential-router-api
     app.kubernetes.io/instance: cr
     app.kubernetes.io/version: "0.4.1"
@@ -259,12 +259,12 @@ spec:
       annotations:
         # A catalogue change is a config change, and the config is a file: without
         # this the ConfigMap is updated and the running pods keep the old models.
-        checksum/config: 5b23b4eab91062c3c08979e581eee746185644e9153fb3b7a4b420b12d8e0cb5
+        checksum/config: 22f0a31978379245eeb5e3ff9d6c3b6ff6730cbf37001c4bc2e57a0dd318cce1
         # And a hostname reconfigure is a config change the pod cannot see at all:
         # `envFrom` is read once, when the container starts, so without this the
         # ConfigMap is updated and the running router keeps advertising the old
         # origin.
-        checksum/public-config: 918de79e6f1e747591d6b5de1a808293a0615e2eeca3b26756c9556003b8a400
+        checksum/public-config: 7f5a1366ec9ee27c248752a042e0176cb4fbdd4e56b29b9bfc6c1b54cbc35b42
         # The mail settings reach the container as env read from the Secret, once,
         # at start — so a reconfigured SMTP server or a rotated password would
         # otherwise sit in the Secret while the router keeps the old one (SUP-269).
@@ -288,7 +288,7 @@ spec:
         # PostgreSQL accepts connections, which is exactly the wait this pod needs
         # and is why there is no separate wait-for-database container.
         - name: migrate
-          image: ghcr.io/super-protocol/confidential-router/router-api@sha256:58ab7f386907ededc6a57dcb0b9d3b2a6e49f5ec237d64d0aea89d977733c48a
+          image: ghcr.io/super-protocol/confidential-router/router-api@sha256:38380d5d0eb4541f41175fc272127746500c43c307951e921439b48d2cb13ba2
           imagePullPolicy: IfNotPresent
           args: ["migrate"]
           securityContext:
@@ -417,7 +417,7 @@ spec:
               nvidia.com/gpu: "0"
       containers:
         - name: router-api
-          image: ghcr.io/super-protocol/confidential-router/router-api@sha256:58ab7f386907ededc6a57dcb0b9d3b2a6e49f5ec237d64d0aea89d977733c48a
+          image: ghcr.io/super-protocol/confidential-router/router-api@sha256:38380d5d0eb4541f41175fc272127746500c43c307951e921439b48d2cb13ba2
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
@@ -600,7 +600,7 @@ kind: Ingress
 metadata:
   name: confidential-router-api
   labels:
-    helm.sh/chart: confidential-router-api-0.17.0
+    helm.sh/chart: confidential-router-api-0.18.0
     app.kubernetes.io/name: confidential-router-api
     app.kubernetes.io/instance: cr
     app.kubernetes.io/version: "0.4.1"

@@ -542,7 +542,54 @@ type: application
 #
 # A minor and not a patch: `resources` and the probes move on an existing pod, so
 # anyone pinning this deployment's evidence digest re-pins once.
-version: 0.17.0
+# 0.18.0 carries the code half of the audio fixes, and it moves **both** container
+# digests — which is the one thing to read before pinning this chart, because the
+# two are not independent.
+#
+# `router-api` → `main-4d862f0`, which is 0.17.0's pinned build plus SUP-1142 (#203)
+# and SUP-1143 (#204):
+#
+#   * SUP-1142, the other half of 0.17.0. The pod 0.17.0 sized is what lets a
+#     concurrent upload be served; this build is what keeps one from being
+#     buffered at all when there is no room — a per-process ceiling on uploaded
+#     audio in flight (`server.maxConcurrentUploadBytes`, 64 MiB by default),
+#     enforced before a byte is read off the socket, shedding what does not fit as
+#     `503 upload_capacity` with `Retry-After: 1` in the router's own error shape.
+#     Deployed without this build, 0.17.0 is a bigger pod with the same unbounded
+#     route.
+#   * SUP-1143: the route's deadline is derived from the audio rather than from a
+#     chat workload. Audio over `transcription.maxAudioSeconds` (300 s) is refused
+#     at admission with `400 audio_too_long` and the ceiling is published as
+#     `max_audio_seconds` on `GET /v1/models`; what is admitted gets
+#     `startupAllowance + seconds × realTimeFactor` — 330 s at the defaults.
+#
+# `gatekeeper` → the sidecar built from the same head, and **it has to move with
+# it**. SUP-1143 renders `defaults.responseHeaderTimeout` into the sidecar's
+# configuration unconditionally, and the sidecar parses that file with
+# `KnownFields(true)`: the digest 0.17.0 pinned does not know the key, would fail
+# to load the configuration router-api writes for it, and the API pod would never
+# become Ready — the SUP-248 shape, in which an administrator cannot even reach the
+# page that registers an endpoint. A chart version that moved one digest and not
+# the other would be undeployable, so neither is offered on its own.
+#
+# **No new deploy parameter and no values change.** Both fixes are bounded by
+# image defaults, exactly as `server.maxInferenceRequestBytes` is: the rendered
+# `router.yaml` is unchanged key for key, and the 2 GiB this chart asks for since
+# 0.17.0 was sized to hold the 64 MiB in flight this build enforces. The
+# `transcription` block and `maxConcurrentUploadBytes` are additive with correct
+# defaults for this deployment, so the configuration 0.17.0 renders validates on
+# the new build untouched.
+#
+# `ingress.annotations` is unchanged and both of its figures are now load-bearing:
+# `proxy-body-size: 30m` for the 25 MiB ceiling (as 0.16.0 wrote), and
+# `proxy-read-timeout: 3600` for the 330 s a five-minute recording may now take —
+# a route that answers in one body spends its whole decode before the first byte,
+# so the ingress's own 60 s default would end it.
+#
+# A minor and not a patch: two container digests move, and `checksum/config` and
+# `checksum/public-config` move with the chart label the ConfigMaps carry. Anyone
+# pinning this deployment's evidence digest re-pins once.
+version: 0.18.0
 appVersion: "0.4.1"
 dependencies:
   # Three PostgreSQL instances under Patroni, one per node, with synchronous
