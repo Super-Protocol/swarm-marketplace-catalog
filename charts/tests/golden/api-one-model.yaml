@@ -5,7 +5,7 @@ kind: Secret
 metadata:
   name: confidential-router-api
   labels:
-    helm.sh/chart: confidential-router-api-0.16.0
+    helm.sh/chart: confidential-router-api-0.17.0
     app.kubernetes.io/name: confidential-router-api
     app.kubernetes.io/instance: cr
     app.kubernetes.io/version: "0.4.1"
@@ -25,7 +25,7 @@ kind: ConfigMap
 metadata:
   name: confidential-router-api-public
   labels:
-    helm.sh/chart: confidential-router-api-0.16.0
+    helm.sh/chart: confidential-router-api-0.17.0
     app.kubernetes.io/name: confidential-router-api
     app.kubernetes.io/instance: cr
     app.kubernetes.io/version: "0.4.1"
@@ -65,7 +65,7 @@ kind: ConfigMap
 metadata:
   name: confidential-router-api
   labels:
-    helm.sh/chart: confidential-router-api-0.16.0
+    helm.sh/chart: confidential-router-api-0.17.0
     app.kubernetes.io/name: confidential-router-api
     app.kubernetes.io/instance: cr
     app.kubernetes.io/version: "0.4.1"
@@ -179,7 +179,7 @@ kind: Service
 metadata:
   name: confidential-router-api
   labels:
-    helm.sh/chart: confidential-router-api-0.16.0
+    helm.sh/chart: confidential-router-api-0.17.0
     app.kubernetes.io/name: confidential-router-api
     app.kubernetes.io/instance: cr
     app.kubernetes.io/version: "0.4.1"
@@ -202,7 +202,7 @@ kind: Deployment
 metadata:
   name: confidential-router-api
   labels:
-    helm.sh/chart: confidential-router-api-0.16.0
+    helm.sh/chart: confidential-router-api-0.17.0
     app.kubernetes.io/name: confidential-router-api
     app.kubernetes.io/instance: cr
     app.kubernetes.io/version: "0.4.1"
@@ -244,12 +244,12 @@ spec:
       annotations:
         # A catalogue change is a config change, and the config is a file: without
         # this the ConfigMap is updated and the running pods keep the old models.
-        checksum/config: 7fd5b5c03830a56bd91ed42af7881790748aa60d89994ec587a44fd5ca733c79
+        checksum/config: ac802b1836faca57150c75f257739cdcf8bf7f290400d4c0700a30d045d38e92
         # And a hostname reconfigure is a config change the pod cannot see at all:
         # `envFrom` is read once, when the container starts, so without this the
         # ConfigMap is updated and the running router keeps advertising the old
         # origin.
-        checksum/public-config: fd9b1933f3a37c5478cb0a2f7ea37b3a8653dc61f608cc704713b5521099d53c
+        checksum/public-config: e3b3d21d112cd6504b9d794872beffce670ed4750c01d91aba51deefc42d0adc
         # The mail settings reach the container as env read from the Secret, once,
         # at start — so a reconfigured SMTP server or a rotated password would
         # otherwise sit in the Secret while the router keeps the old one (SUP-269).
@@ -497,22 +497,38 @@ spec:
                   optional: true
           # `/health` does a real database round trip, so an unready pod is one
           # that cannot serve rather than one that has merely started.
+          #
+          # Every one of them carries a `timeoutSeconds` because the default is
+          # **one second**, and one second is not a budget a legitimately busy
+          # Node process can always meet: `/health` is answered on the same event
+          # loop that is buffering and re-emitting a multi-megabyte audio upload,
+          # and under the CPU this container used to be given, a pod that was
+          # merely busy missed 21 readiness probes and then 7 liveness probes and
+          # was killed for it (SUP-1142). A restart answers *every* caller with
+          # the ingress's own error page for about a minute, which is a far worse
+          # outcome than the slow request the probe was reacting to. The fallback
+          # these numbers choose is therefore "slow", not "dead": a process that
+          # has actually stopped answering still fails 5 liveness probes in a row
+          # and is replaced, which from the first failure is at most 200s.
           startupProbe:
             httpGet:
               path: /health
               port: http
             periodSeconds: 5
+            timeoutSeconds: 5
             failureThreshold: 60
           readinessProbe:
             httpGet:
               path: /health
               port: http
             periodSeconds: 10
+            timeoutSeconds: 5
           livenessProbe:
             httpGet:
               path: /health
               port: http
             periodSeconds: 30
+            timeoutSeconds: 10
             failureThreshold: 5
           volumeMounts:
             - name: config
@@ -524,12 +540,12 @@ spec:
               mountPath: /app/data
           resources:
             limits:
-              cpu: 250m
-              memory: 1Gi
+              cpu: "1"
+              memory: 2Gi
               nvidia.com/gpu: "0"
             requests:
-              cpu: 250m
-              memory: 1Gi
+              cpu: "1"
+              memory: 2Gi
               nvidia.com/gpu: "0"
       volumes:
         - name: config
@@ -549,7 +565,7 @@ kind: Ingress
 metadata:
   name: confidential-router-api
   labels:
-    helm.sh/chart: confidential-router-api-0.16.0
+    helm.sh/chart: confidential-router-api-0.17.0
     app.kubernetes.io/name: confidential-router-api
     app.kubernetes.io/instance: cr
     app.kubernetes.io/version: "0.4.1"

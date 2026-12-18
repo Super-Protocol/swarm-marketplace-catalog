@@ -662,14 +662,40 @@ gatekeeper:
 # production mode refuses.
 nodeEnv: ""
 
+# What one `router-api` pod is given. Request equals limit, as everywhere in this
+# chart: a Swarm cloud is sized from the requests, and a container that may burst
+# past them is a container the kernel may kill on somebody else's node.
+#
+# **One core and 2 GiB, sized from the 25 MiB body limit and not from a JSON chat
+# workload** (SUP-1142). `250m` / `1Gi` was right while every `/v1` body was a
+# prompt: 8 MiB of JSON, parsed and released. `POST /v1/audio/transcriptions`
+# carries a *file* — up to 25 MiB, buffered whole, and held for as long as the
+# transcriber takes, which on CPU Whisper is a minute and a half for a
+# three-minute recording. Three concurrent 5.5 MiB uploads, every one of them
+# inside the route's documented limit, were enough on the old figures to miss the
+# liveness probe and then be `OOMKill`ed, which took the deployment down for every
+# caller — a client holding a valid key could do that to all the others with a
+# voice note.
+#
+# A quarter of a core cannot both stream a multipart body and answer a liveness
+# probe on the same event loop; that is what the CPU figure is for. The memory
+# figure is headroom for the buffers: the router's own
+# `server.maxConcurrentUploadBytes` (64 MiB by default) bounds what is in flight
+# and each upload costs roughly twice its size while it is re-emitted, so ~128 MiB
+# of buffers at the worst instant, beside a V8 heap that Node sizes from this
+# limit — 1120 MiB of a 2 GiB container, against 560 MiB of a 1 GiB one.
+#
+# The arithmetic to carry into a deploy train: this is **+750m CPU and +1 GiB**
+# per API pod against chart 0.16.0, and a cloud that was sized for the old figures
+# has to have room for it before the new listing is deployed.
 resources:
   requests:
-    cpu: 250m
-    memory: 1Gi
+    cpu: "1"
+    memory: 2Gi
     nvidia.com/gpu: "0"
   limits:
-    cpu: 250m
-    memory: 1Gi
+    cpu: "1"
+    memory: 2Gi
     nvidia.com/gpu: "0"
 
 podAnnotations: {}
