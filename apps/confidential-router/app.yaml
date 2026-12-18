@@ -5,7 +5,7 @@ metadata:
   name: confidential-router
   title: Confidential Router
   description: An OpenAI-compatible endpoint whose deployment publishes signed evidence of what it is running, with a console for keys, credit and generation history.
-  version: "0.21.1"
+  version: "0.21.2"
   category: ai-inference
   sourceRepo: https://github.com/Super-Protocol/confidential-router
   license: Apache-2.0
@@ -1195,10 +1195,50 @@ components:
       # load-bearing rather than generous: a five-minute recording may now
       # legitimately spend 330 s before its first response byte.
 
-      version: "0.18.0"
+      # 0.21.2 (SUP-1142) exists because 0.21.1 is **not for production**. QA's
+      # acceptance run on it found that the route both versions are about could
+      # still take the whole deployment down for every caller, by a cheaper path
+      # than the one that was filed: a *single* upload the route itself refuses
+      # with `400 audio_too_long` — one request, no concurrency, no oversized
+      # payload — and `router-api` dies 10 to 60 s later, with every caller served
+      # nginx's HTML for 25 s to 4 minutes while the pod comes back. Seven times
+      # in forty minutes, three of them with that one refused upload as the only
+      # traffic the route saw.
+      #
+      # The cause was in the logger rather than in the route, which is why the
+      # route's own fixes read as working and the process still died: the
+      # sanitiser applied to every log record walked a `Buffer` as an object, and a
+      # buffer's own enumerable keys are its byte indices — one rebuilt entry per
+      # byte, 190 bytes of heap per byte of body. The record pino writes when a
+      # request completes carries the Express request, and only a *refused* upload
+      # still held its bytes by then: a forwarded one is released before the
+      # forward, which is the whole reason a 9.16 MiB accepted upload was harmless
+      # and a 9.46 MiB refused one was fatal. Over about 6 MiB the walk reaches the
+      # 1120 MiB V8 heap a 2 GiB container gets, tens of seconds after the client
+      # already had its `400`. Fixed in #205: raw bytes are summarised rather than
+      # walked, with a ceiling on the whole record behind it, and the transcription
+      # route releases its upload on every path including the refusals.
+      #
+      # It is a latent defect of the logging library rather than of this route —
+      # it predates the audio work and reaches every raw-body route, the
+      # operator-only deployment import among them. What the audio route added was
+      # a way to reach it with an ordinary API key and a request answered in 40 ms.
+      #
+      # **All three container digests move to `main-0d52ef4`, and two of them carry
+      # no change of their own.** Nothing in #205 touches `apps/gatekeeper` or
+      # `apps/router-ui`; the repository requires every first-party pin in one
+      # revision to attest to the same commit, which is what makes an evidence
+      # digest describe one source revision rather than a mixture.
+      #
+      # **Migration: none. New deploy parameter: none.** The sheet is 0.21.0's,
+      # `mail.webhookSecret` included, and the rendered `router.yaml` is unchanged
+      # key for key. Chart 0.17.0's +750m CPU / +1 GiB per API pod is still the
+      # figure a cloud has to have room for; `resources.min` below is unchanged and
+      # still covers it.
+      version: "0.19.0"
     images:
       - name: ghcr.io/super-protocol/confidential-router/router-api
-        digest: sha256:38380d5d0eb4541f41175fc272127746500c43c307951e921439b48d2cb13ba2
+        digest: sha256:e1395432a1dc90932e550d5d8509b50fc352b88eae7160bace2da35bcd8101cc
       # The attested egress, a second container in the API pod (ADR-008 §2): the
       # gatekeeper's own core, verifying an external model endpoint's evidence and
       # pinning its TLS leaf before this deployment proxies a prompt to it. The
@@ -1291,7 +1331,7 @@ components:
       # older comments would give. Whether a 0.3.4 should follow for those two is
       # a decision of its own and gates nothing here.
       - name: ghcr.io/super-protocol/confidential-router/gatekeeper
-        digest: sha256:8e2b23b83ebc4c3d61f0e7725fa313bfc38e4dd2a4879a705ea8288199bf3d11
+        digest: sha256:d2b79e2715a24e5cf4ad964a4e0399ac76c4defd467f99474db1137974bed363
       # Spilo: PostgreSQL 17.5 and Patroni 4.0.4 in one image, which is what makes the
       # database three instances that elect a leader instead of one that comes back empty.
       # It replaces `bitnamilegacy/postgresql` — a mirror that receives no rebuilds, no
@@ -1640,7 +1680,7 @@ components:
       # `varchar(255)` ceiling used to cut the verifier's longest sentence in
       # half and leave the reader with the clause they already believed.
 
-      version: "0.2.21"
+      version: "0.2.22"
     images:
       # Moves with the API's digest above, from the same source revision: the
       # admin section that registers an external endpoint and edits the trust
@@ -1676,7 +1716,7 @@ components:
       # and key forms refuse per field (SUP-295), and every TEE label the
       # console shows is read from published evidence (SUP-260).
       - name: ghcr.io/super-protocol/confidential-router/router-ui
-        digest: sha256:6fcc947c5a8c7e355772758d055f656757b45b88a7ee3fcb62584eb41ad18e2d
+        digest: sha256:d8c48da158a68e17d9cad4ff08b2ca7cd64c8cae717ea06764564964ae749072
     deployment:
       values:
         base:
