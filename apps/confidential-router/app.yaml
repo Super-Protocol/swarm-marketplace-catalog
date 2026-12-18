@@ -5,7 +5,7 @@ metadata:
   name: confidential-router
   title: Confidential Router
   description: An OpenAI-compatible endpoint whose deployment publishes signed evidence of what it is running, with a console for keys, credit and generation history.
-  version: "0.20.0"
+  version: "0.21.0"
   category: ai-inference
   sourceRepo: https://github.com/Super-Protocol/confidential-router
   license: Apache-2.0
@@ -1004,10 +1004,127 @@ components:
       # case of "Ready is not serving". The probe execs
       # `gatekeeper-sidecar --healthcheck`, which the sidecar digest below has
       # answered since 0.13.10, so the two arrive compatible.
-      version: "0.15.0"
+
+      # 0.21.0 (SUP-1139) is the first train since 0.20.0 and much the widest of
+      # any of them: `main-334a319` is **47 commits** over the `0c5f34f` that
+      # 0.19.9 and 0.20.0 both pin, on chart 0.16.0. A minor and not a patch, because the API grows a `/v1` route, the
+      # price list grows a field, the ledger grows a quantity, and the console
+      # grows the columns that show them.
+      #
+      # It is cut for SUP-1128: `POST /v1/audio/transcriptions`, the fourth
+      # OpenAI route, served by an external Whisper endpoint through the same
+      # attesting egress every completion already goes through. `/v1` was
+      # JSON-only — the route takes `multipart/form-data` under its own 25 MiB
+      # ceiling, rewrites exactly two form fields (`model` to the upstream's
+      # name, `response_format` to `verbose_json`) and forwards the audio part
+      # byte for byte. It is metered per second of speech, not per token:
+      # `models.audioPerSecondMicros` prices it and `generations.audioSeconds`
+      # quantifies it, with the duration read from the upstream's
+      # `verbose_json.duration` and a container-header fallback (WAV, MP3,
+      # OGG/Opus, FLAC, M4A) when the upstream does not say. The trust claim is
+      # unchanged: `usage` carries `audio_seconds` beside `cost_micros`,
+      # `endpoint` and `evidence_digest`, and `response_format=text` — which has
+      # no JSON body to put them in — carries the digest in
+      # `X-Confidential-Router-Evidence-Digest`. `srt`, `vtt` and `stream` are
+      # refused at admission; the route is synchronous. `GET /v1/models` lists a
+      # transcription model with `capabilities: ["transcription"]`,
+      # `context_length: null` and `pricing.audio_per_second_micros`, and a chat
+      # completion against it meets the existing capability refusal.
+      #
+      # Until this version is deployed, the route answers 404 on every
+      # deployment of this listing, whatever speech endpoint an administrator
+      # has registered — which is the whole reason this version exists rather
+      # than a reconfigure of 0.20.0.
+      #
+      # Riding with it, in merge order — a listing version is a line and not a
+      # menu, so the 47 commits arrive together or not at all:
+      #
+      # - SUP-879 (#198): `/admin/health` says when a deployment can serve no
+      #   models at all. An imported bundle lands every external endpoint
+      #   switched off with an empty key envelope — correctly, the bundle
+      #   carries no secret — and until the operator re-keys and re-enables
+      #   them, `/v1/models` answers `[]` and every completion is refused, while
+      #   `/admin/health` read `externalEndpoints.status: none` inside a
+      #   document whose own status was `ok`. That is four minutes of the 0.20.0
+      #   train's production serving nothing with every panel green. It now
+      #   reads `degraded` then `outage`, the fingerprint is
+      #   `models: 1, routableModels: 0, awaitingKey: 1`, and the operator alert
+      #   fires after 15 minutes. **This is the first version that carries it**,
+      #   so it is also the first train whose own worst failure mode is visible
+      #   while it happens.
+      # - SUP-917 (#199, #200): one retry of an upstream 502, on the external
+      #   leg only. Production took fifteen 502s in a 48-hour window, all from
+      #   one node of the model cloud, all at 60.003-60.005 s — a proxy in front
+      #   of the model saying the thing behind it never answered, with not one
+      #   byte of a body read and no `usage` carried, so the request can go
+      #   again and no generation can be billed twice. #200 narrows #199 to the
+      #   external leg behind `retryProxyFailure`, excludes the sidecar's
+      #   fail-closed 503 explicitly, and requires the remaining budget to fit
+      #   another attempt as long as the one that failed: a 5xx from LiteLLM,
+      #   which sits in this cluster space with nothing in front of it, is its
+      #   own answer about a generation that may already have run, and resending
+      #   that is the non-idempotent retry the helper exists to prevent.
+      # - SUP-442 (#197): the sidecar's verdict after a reload. See the chart —
+      #   this is the change that moves the gatekeeper digest.
+      # - SUP-454 (#147): an operator can finally ask which accounts hold a
+      #   `/v1` credential. `apiKeys(workspaceId)` requires membership, so the
+      #   SUP-434 rebuild voided eight accounts' keys and stayed invisible for a
+      #   week — the loss could only be inferred from the credit ledger. Two
+      #   admin-guarded columns on Sign-ups, a `holdsLiveApiKey` filter whose
+      #   `totalCount` is the blast radius, and a deployment total no page can
+      #   be summed into.
+      # - SUP-481 (#155): a second import of the same export carries the
+      #   cutover's drift. The rebuild runbook asks QA to verify the new
+      #   deployment *before* the handover, and the freshness rule then refused
+      #   the catch-up import because that verification account exists — so one
+      #   could verify the new deployment or close the gap, not both. It cost
+      #   the SUP-459 train one ledger row; on a busy day it loses real
+      #   metering. **Every train after this one gets a cleaner cutover.**
+      # - SUP-437 (#140): a snapshot belongs to a hostname, not just to an
+      #   endpoint. An `endpoints` row keeps its identity across a rename, so
+      #   the snapshots under it can span two hostnames, and `latestFor`
+      #   answered with whichever published last — during a cutover, the name
+      #   the deployment had stopped answering on; on a hostname taken over from
+      #   another deployment, that deployment's publication. On a product whose
+      #   proposition is that a user can pin what served them, the honest answer
+      #   in that window is "not known yet", and now it is. (The PR says it does
+      #   not close the six-minute window the incident recorded.)
+      # - SUP-243 (#195): a cloud-measurement denial reaches the console whole.
+      #   `lastReason` was `varchar(255)` and the longest sentence the verifier
+      #   writes is 332 characters — so the clause that never arrived was "the
+      #   list is the sole authority and a registry signature admits nothing on
+      #   its own", SUP-221 ruling 2, written to pre-empt exactly the
+      #   misreading the clipped half left standing.
+      #
+      # **Migration: yes** — eight, every one additive, nothing backfilled, no
+      # column or table dropped. `AudioTranscriptionPricing` adds
+      # `models.audioPerSecondMicros` and `generations.audioSeconds` +
+      # `generations.audioPerSecondMicros` (the frozen price, so a repriced
+      # model does not rewrite history); beside it `EvidenceRetentionSweep`,
+      # `CreditGrantOperator`, `PendingGenerationIndex`,
+      # `EvidenceSnapshotsByIssuedAt`, `DataImports` (one new table),
+      # `EvidenceSnapshotHostname` and `ExternalEndpointReasonText` (two column
+      # widenings). Defaults are the true values rather than placeholders: a
+      # model registered before the column serves no audio route, so it costs
+      # nothing on one.
+      #
+      # **New deploy parameter: none.** The per-second price is set per model in
+      # the console, not in the chart, so the deploy sheet is exactly 0.20.0's —
+      # including `mail.webhookSecret`, which 0.20.0 added and no deployment has
+      # yet been created with. `audioPerSecondMicros` defaults to zero in the
+      # config schema and `capabilities` merely gains `transcription` as an
+      # accepted value, so the `router.yaml` this chart renders validates on the
+      # new build unchanged.
+      #
+      # What stays, and must: `proxy-body-size: 30m` on the API Ingress. It is
+      # what lets a 30 MB upload reach the router's own 25 MiB ceiling and be
+      # refused in the OpenAI error shape, rather than meeting nginx's 413 HTML
+      # first.
+
+      version: "0.16.0"
     images:
       - name: ghcr.io/super-protocol/confidential-router/router-api
-        digest: sha256:9e1fce1b4759e0678a7afbed952c4df2153e900e8cda28ef3bfafb3dcb2f5f0f
+        digest: sha256:58ab7f386907ededc6a57dcb0b9d3b2a6e49f5ec237d64d0aea89d977733c48a
       # The attested egress, a second container in the API pod (ADR-008 §2): the
       # gatekeeper's own core, verifying an external model endpoint's evidence and
       # pinning its TLS leaf before this deployment proxies a prompt to it. The
@@ -1045,8 +1162,54 @@ components:
       # discarded and a stale projection stood in for a live answer. Still no
       # published gatekeeper release at the head — `0.3.2` predates both SUP-537
       # and SUP-583 — so the caveat above carries forward unchanged.
+      # 0.16.0 moves it to `main-334a319`, and this is a real source move rather
+      # than a rebuild of the same tree — four changes to the verifier's own Go
+      # code, which is the half of this train to read twice, because this
+      # container is also the binary a user runs on their own machine:
+      #
+      # - SUP-442 (#197), the one this version is pinned for: a verdict formed
+      #   against a trust store a reload has already replaced is no longer
+      #   installed after it. A reload keeps a surviving listener running, so
+      #   `generation` — which moves only when a listener starts or stops —
+      #   could not guard an in-flight result, and the sidecar went on enforcing
+      #   the configuration an admin had just replaced: a withdrawal briefly
+      #   ignored, a grant briefly overridden by the denial before it, a
+      #   `lastReason` naming a trust list that no longer exists. Since SUP-422
+      #   a denied endpoint re-checks every couple of seconds, so nearly every
+      #   admin mutation (each of which reloads, ADR-008 §5) landed in that
+      #   window. `verifierEpoch` now travels on each verdict and an older
+      #   epoch's answer is discarded.
+      # - SUP-428 (#194): the admitted connection pool is pinned before a
+      #   verdict becomes visible. `attest` published the new verdict and
+      #   released its waiters before the pool was pinned, and SUP-422 put that
+      #   window on the hot path — a deny-to-allow transition is now triggered
+      #   *by* a request, with waiters queued behind the single-flight guard by
+      #   construction.
+      # - SUP-704 (#191): `stop` no longer returns while the listening socket
+      #   can still be open. `Shutdown` closes only the listeners `Serve` has
+      #   registered, and the listener reaches `Serve` on a goroutine — so a
+      #   stop landing in that window closed nothing, and "stopped" did not mean
+      #   "the address is free". With SUP-537's reconciling supervisor rebinding
+      #   on every reload, that is the shape that loses a listener.
+      # - SUP-768 (#196): the verifier accepts an **Azure TD quote version 5**.
+      #   Azure has started issuing v5 on some confidential-VM hosts, and both
+      #   halves of the old path refused it — the vendored `azurecvm` self-check
+      #   on the version byte, and `go-tdx-guest v0.3.1` before the signature
+      #   check ran at all. Every Azure TDX upstream this sidecar is pointed at
+      #   is a host that may be reissued underneath it, so this is the entry
+      #   that decides whether a future endpoint can be attested at all.
+      #
+      # Riding along for the user-facing binary rather than for this pod:
+      # SUP-300 (#113), which stops `gatekeeper run` reporting a listener that
+      # failed to bind as if it were serving.
+      #
+      # The caveat from 0.13.6 and 0.13.7 still stands, and is now the widest it
+      # has been: `0.3.2` (2026-10-20) predates SUP-537, SUP-583 and all four of
+      # the above, so the verifier in this pod is ahead of the binary
+      # `releases/latest` hands a user — by four verifier changes rather than
+      # two, which is worth a gatekeeper release of its own.
       - name: ghcr.io/super-protocol/confidential-router/gatekeeper
-        digest: sha256:c6bc7903b634c17e89e397c308d738decc5d109f40d572fe970f79be11db378e
+        digest: sha256:5354d7e79c6502409e57c2f633a521749b23abc94772cedbf85b4f423365ecdb
       # Spilo: PostgreSQL 17.5 and Patroni 4.0.4 in one image, which is what makes the
       # database three instances that elect a leader instead of one that comes back empty.
       # It replaces `bitnamilegacy/postgresql` — a mirror that receives no rebuilds, no
@@ -1383,7 +1546,19 @@ components:
       # said the former in both cases, which is what sent SUP-612's reader to
       # the wrong deployment.
 
-      version: "0.2.19"
+      # 0.21.0 (SUP-1139) moves both halves to `main-334a319` on chart 0.2.20,
+      # and the console's own code moves by more than the one string or one
+      # vocabulary the last four versions carried: Models grows a
+      # Speech-to-text badge and an `Audio /sec` column, the endpoint
+      # drawer and the registration form take a per-second price, and a
+      # transcription row in Logs shows the seconds it was billed for — the
+      # console half of SUP-1128, without which a deployment can serve the route
+      # and an operator still has no way to price it. Beside it, SUP-243: the
+      # admin section now renders a cloud-measurement denial whole, where a
+      # `varchar(255)` ceiling used to cut the verifier's longest sentence in
+      # half and leave the reader with the clause they already believed.
+
+      version: "0.2.20"
     images:
       # Moves with the API's digest above, from the same source revision: the
       # admin section that registers an external endpoint and edits the trust
@@ -1419,7 +1594,7 @@ components:
       # and key forms refuse per field (SUP-295), and every TEE label the
       # console shows is read from published evidence (SUP-260).
       - name: ghcr.io/super-protocol/confidential-router/router-ui
-        digest: sha256:f964d070cbf6b20d6b3f09f295aa86b22dcfc8947b7c64184bfb0d1bd3d74206
+        digest: sha256:47ffdc23307f0bd99ed77cb502c8a637a2ed4b70339aed1396d8be9391205710
     deployment:
       values:
         base:

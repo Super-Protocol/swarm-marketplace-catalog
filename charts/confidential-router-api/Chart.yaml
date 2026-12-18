@@ -465,7 +465,40 @@ type: application
 # secret has an unset variable rather than an empty one. No image moves: the
 # router build pinned here (`main-0c5f34f`) has carried `mail.webhookSecret` in
 # its config schema since confidential-router#173.
-version: 0.15.0
+# 0.16.0 (SUP-1139) re-pins all three images to `main-334a319` — 47 commits over
+# 0.15.0's `0c5f34f` — and is the chart half of listing 0.21.0, the transcription
+# train. No value changes, no template change: the per-second price of a
+# transcription model is set per model in the console, so nothing about this
+# route is a deploy parameter.
+#
+# The sidecar **moves** this time, which is the one thing to read before pinning
+# this chart. Four changes to the gatekeeper's own Go code ride in the digest —
+# SUP-442 (#197), a verdict formed against a trust store a reload has already
+# replaced is no longer installed after it; SUP-428 (#194), the admitted pool is
+# pinned before a verdict becomes visible; SUP-704 (#191), `stop` no longer
+# returns while the listening socket can still be open; SUP-768 (#196), the
+# verifier accepts an Azure TD quote version 5. The listing's component comment
+# states each at length. Every chart version since 0.13.7 has re-pinned this
+# digest without the binary moving; this one moves it, and this container is
+# also the binary a user runs on their own machine. Still no published
+# gatekeeper release at the head —
+# `0.3.2` (2026-10-20) predates SUP-537, SUP-583 and all four — so the verifier
+# in this pod stays ahead of what `releases/latest` hands a user.
+#
+# `ingress.annotations` is unchanged and that is deliberate: this is the first
+# version on which `proxy-body-size: 30m` — on this Ingress since the chart's
+# first commit (SUP-93) — is load-bearing rather than generous. It is what lets
+# a 30 MB upload reach the router's own 25 MiB ceiling and be refused in the
+# OpenAI error shape, instead of meeting nginx's 413 HTML page first. A patch
+# that "tightened" it to the router's own limit would move the refusal to the
+# proxy and lose the shape. No golden can say that, and no test here does: the
+# reason is written at the annotation in `values.yaml`.
+#
+# A minor and not a patch: three container digests move, and `checksum/config`
+# and `checksum/public-config` move with the chart label the ConfigMaps carry —
+# the rendered `router.yaml` is otherwise unchanged, key for key. Anyone pinning
+# this deployment's evidence digest re-pins once.
+version: 0.16.0
 appVersion: "0.4.1"
 dependencies:
   # Three PostgreSQL instances under Patroni, one per node, with synchronous

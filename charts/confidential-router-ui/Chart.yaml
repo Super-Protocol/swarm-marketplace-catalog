@@ -98,5 +98,14 @@ type: application
 # the page read this router's relayed copy. The old sentence said the former in
 # both cases, which pointed a reader at the wrong deployment for 37 hours. No
 # template change.
-version: 0.2.19
+# 0.2.20 (SUP-1139) pins `main-334a319`, the transcription train, and carries
+# more console code than the last four versions put together: Models grows a
+# Speech-to-text badge and an `Audio /sec` column, the endpoint drawer and the
+# registration form take a per-second price, and Logs shows `audio_seconds` on a
+# transcription row — SUP-1128's console half, beside the SUP-243 widening that
+# lets a cloud-measurement denial arrive whole instead of clipped at 255
+# characters, which is the admin section rendering the half of a sentence that
+# says "Super Protocol signed it" and not the half that corrects it. No template
+# change.
+version: 0.2.20
 appVersion: "0.4.1"

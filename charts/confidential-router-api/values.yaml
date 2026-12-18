@@ -16,7 +16,7 @@
 image:
   registry: ghcr.io
   repository: super-protocol/confidential-router/router-api
-  digest: sha256:9e1fce1b4759e0678a7afbed952c4df2153e900e8cda28ef3bfafb3dcb2f5f0f
+  digest: sha256:58ab7f386907ededc6a57dcb0b9d3b2a6e49f5ec237d64d0aea89d977733c48a
   tag: ""
   pullPolicy: IfNotPresent
 
@@ -85,6 +85,13 @@ ingress:
     # Server-sent events are worthless through a buffering proxy: the client gets
     # the whole answer at once, at the end.
     nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    # Above both of the router's own body ceilings on purpose — 8 MiB for a JSON
+    # inference body (`server.maxInferenceRequestBytes`, the image's default,
+    # which this chart does not set) and 25 MiB for a transcription upload
+    # (SUP-1128) — so an over-sized request is refused by the router, in the
+    # OpenAI error shape a client can read, rather than by nginx, whose 413 is an
+    # HTML page. Lowering this below either ceiling is not a tightening: it moves
+    # the refusal and loses the shape.
     nginx.ingress.kubernetes.io/proxy-body-size: "30m"
   tls:
     enabled: false
@@ -508,7 +515,7 @@ externalEndpoints:
   image:
     registry: ghcr.io
     repository: super-protocol/confidential-router/gatekeeper
-    digest: sha256:c6bc7903b634c17e89e397c308d738decc5d109f40d572fe970f79be11db378e
+    digest: sha256:5354d7e79c6502409e57c2f633a521749b23abc94772cedbf85b4f423365ecdb
     tag: ""
     pullPolicy: IfNotPresent
 

@@ -82,8 +82,8 @@ LISTING = "apps/confidential-router/app.yaml"
 
 PUBLISHED, INTERNAL = "published", "internal"
 
-# (method, route, audience, who calls it) — router-api at `main-e670363`, the
-# build listing 0.19.4 pins.
+# (method, route, audience, who calls it) — router-api at `main-334a319`, the
+# build listing 0.21.0 pins.
 # `:name` and `*name` are Nest's parameter and wildcard segments.
 ROUTES = [
     # Not controllers: mounted in `bootstrap.ts` and by the GraphQL module.
@@ -95,6 +95,14 @@ ROUTES = [
     ("POST", "/v1/chat/completions", PUBLISHED, "API clients"),
     ("POST", "/v1/completions", PUBLISHED, "API clients"),
     ("POST", "/v1/embeddings", PUBLISHED, "API clients"),
+    # The fourth OpenAI route (SUP-1128), and the one `/v1` body that is not
+    # JSON: `multipart/form-data` under its own 25 MiB ceiling, mounted ahead of
+    # the `/v1` JSON parser. Published for the same reason the other three are —
+    # an OpenAI SDK calls it directly — and it is why `proxy-body-size: 30m` on
+    # the Ingress is load-bearing rather than generous: below the router's own
+    # ceiling, nginx answers the oversized upload with its own 413 and the client
+    # never sees the OpenAI error shape.
+    ("POST", "/v1/audio/transcriptions", PUBLISHED, "API clients"),
     ("ALL", "/v1/*path", PUBLISHED, "API clients — the OpenAI-shaped 404"),
     ("GET", "/v1/models", PUBLISHED, "API clients"),
     ("GET", "/v1/models/*id", PUBLISHED, "API clients"),
@@ -108,10 +116,21 @@ ROUTES = [
     # when the build that stops serving it is pinned.
     ("POST", "/v1/analytics/events", PUBLISHED, "the console and the landing page — superseded by /v1/console-events"),
     ("POST", "/v1/webhooks/typeform", PUBLISHED, "Typeform"),
+    # The mail provider's delivery notifications (SUP-551). The code has been in
+    # every build since confidential-router#173 and the key that turns it on
+    # arrived with chart 0.15.0 / listing 0.20.0; this list is where it should
+    # have been named then, and was not.
+    ("POST", "/v1/webhooks/resend", PUBLISHED, "the mail provider's delivery notifications"),
     ("POST", "/billing/stripe/webhook", PUBLISHED, "Stripe"),
     ("GET", "/billing/manual/complete", PUBLISHED, "the manual provider's checkout return link"),
     ("GET", "/activity/generations.csv", PUBLISHED, "the Logs screen's CSV download"),
     ("GET", "/exports/evidence.zip", PUBLISHED, "a signed link that may be handed on"),
+    # The operator health document (SUP-479), which SUP-879 taught to say when a
+    # deployment can serve no models at all. Published: an operator reads it
+    # from outside the cluster, and a `401` without auth is how they know the
+    # route is there. Named here from listing 0.21.0 — it has been mounted since
+    # the build 0.19.6 pinned, and this copy did not say so.
+    ("GET", "/admin/health", PUBLISHED, "an operator, and whoever is verifying a train"),
     ("GET", "/admin/data/export", PUBLISHED, "the console's Export & import screen (SUP-271)"),
     ("POST", "/admin/data/import", PUBLISHED, "the console's Export & import screen (SUP-271)"),
     ("GET", "/admin/invite-codes/export.csv", PUBLISHED, "the Codes tab's Export CSV (SUP-272)"),
