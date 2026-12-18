@@ -85,7 +85,8 @@ cluster, are in
 Measured end to end by QA on the cloud this listing was commissioned for (SUP-1129), at the
 defaults it ships: `int8`, 4 threads, `cpu: "4"` / `memory: 6Gi`. "Engine" is a request straight
 at the speech endpoint; through a Confidential Router every one of these samples landed within
-±1.4 s of the direct call, so the gatekeeper and the egress sidecar add nothing measurable.
+about 3 s of the direct call — at most 3.2 s, on the 240 s clip, under 3 % and well inside the
+±25 % run-to-run spread — so the gatekeeper and the egress sidecar add nothing measurable.
 
 | Audio | Engine, direct | Real-time factor |
 |---|---|---|
