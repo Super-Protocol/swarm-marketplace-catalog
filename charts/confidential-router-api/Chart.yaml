@@ -478,12 +478,19 @@ type: application
 # pinned before a verdict becomes visible; SUP-704 (#191), `stop` no longer
 # returns while the listening socket can still be open; SUP-768 (#196), the
 # verifier accepts an Azure TD quote version 5. The listing's component comment
-# states each at length. Every chart version since 0.13.7 has re-pinned this
-# digest without the binary moving; this one moves it, and this container is
-# also the binary a user runs on their own machine. Still no published
-# gatekeeper release at the head —
-# `0.3.2` (2026-10-20) predates SUP-537, SUP-583 and all four — so the verifier
-# in this pod stays ahead of what `releases/latest` hands a user.
+# states each at length. 0.13.7 was the last version to move the *source*; the
+# digest this one replaces (`c6bc7903…`) was pinned by 0.13.10 and carries
+# 0.13.7's binary, so three chart versions have re-pinned the same gatekeeper.
+# This container is also the binary a user runs on their own machine.
+#
+# The caveat 0.13.6 and 0.13.7 wrote — no published gatekeeper release at the
+# head, `0.3.2` (2026-10-20) — is **corrected here rather than repeated**, as
+# 0.15.0 repeated it. `releases/latest` is **gatekeeper 0.3.3**, published
+# 2026-11-17 and tagged at `92f439f` on `main` — the same day 0.15.0 was cut,
+# which is how the figure went stale without anyone noticing — and it already
+# carries SUP-537, SUP-583, SUP-300, SUP-428 and SUP-704. The verifier in this
+# pod is therefore two changes ahead of a user's binary: SUP-442 and SUP-768, the
+# only Go that moved between `92f439f` and `334a319`. Not six.
 #
 # `ingress.annotations` is unchanged and that is deliberate: this is the first
 # version on which `proxy-body-size: 30m` — on this Ingress since the chart's

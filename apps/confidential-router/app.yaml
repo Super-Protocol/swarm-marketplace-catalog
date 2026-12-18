@@ -1110,11 +1110,13 @@ components:
       #
       # **New deploy parameter: none.** The per-second price is set per model in
       # the console, not in the chart, so the deploy sheet is exactly 0.20.0's —
-      # including `mail.webhookSecret`, which 0.20.0 added and no deployment has
-      # yet been created with. `audioPerSecondMicros` defaults to zero in the
-      # config schema and `capabilities` merely gains `transcription` as an
-      # accepted value, so the `router.yaml` this chart renders validates on the
-      # new build unchanged.
+      # `mail.webhookSecret` included, and that one has to be carried rather than
+      # rediscovered: production is a 0.20.0 deployment and already holds a value
+      # for it, so a sheet that leaves the row blank silently takes the webhook
+      # route back to the 404 it answered for seven trains.
+      # `audioPerSecondMicros` defaults to zero in the config schema and
+      # `capabilities` merely gains `transcription` as an accepted value, so the
+      # `router.yaml` this chart renders validates on the new build unchanged.
       #
       # What stays, and must: `proxy-body-size: 30m` on the API Ingress. It is
       # what lets a 30 MB upload reach the router's own 25 MiB ceiling and be
@@ -1199,15 +1201,23 @@ components:
       #   is a host that may be reissued underneath it, so this is the entry
       #   that decides whether a future endpoint can be attested at all.
       #
-      # Riding along for the user-facing binary rather than for this pod:
-      # SUP-300 (#113), which stops `gatekeeper run` reporting a listener that
-      # failed to bind as if it were serving.
+      # Of the four, two are new to a *user* as well: SUP-428 and SUP-704 are
+      # already in the binary `releases/latest` hands one, and so is SUP-300
+      # (#113), which stops `gatekeeper run` reporting a listener that failed to
+      # bind as if it were serving.
       #
-      # The caveat from 0.13.6 and 0.13.7 still stands, and is now the widest it
-      # has been: `0.3.2` (2026-10-20) predates SUP-537, SUP-583 and all four of
-      # the above, so the verifier in this pod is ahead of the binary
-      # `releases/latest` hands a user — by four verifier changes rather than
-      # two, which is worth a gatekeeper release of its own.
+      # **And the standing caveat from 0.13.6 and 0.13.7 is corrected here, not
+      # carried forward.** Those versions said there was no published gatekeeper
+      # release at the head and named `0.3.2` (2026-10-20); 0.20.0 repeated the
+      # figure. It has been stale since **gatekeeper 0.3.3** (2026-11-17), tagged
+      # at `92f439f` on `main`, which is what `releases/latest` serves today and
+      # which already carries SUP-537, SUP-583, SUP-300, SUP-428 and SUP-704. So
+      # the real gap between the verifier in this pod and the binary a user runs
+      # is **two** changes — SUP-442 (#197) and SUP-768 (#196), the only Go under
+      # `apps/gatekeeper` or `libs/swarm-evidence-go` that moved between
+      # `92f439f` and `334a319` — and not the six an unchecked reading of the
+      # older comments would give. Whether a 0.3.4 should follow for those two is
+      # a decision of its own and gates nothing here.
       - name: ghcr.io/super-protocol/confidential-router/gatekeeper
         digest: sha256:5354d7e79c6502409e57c2f633a521749b23abc94772cedbf85b4f423365ecdb
       # Spilo: PostgreSQL 17.5 and Patroni 4.0.4 in one image, which is what makes the
