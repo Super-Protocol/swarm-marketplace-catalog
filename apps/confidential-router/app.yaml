@@ -1167,6 +1167,14 @@ components:
       # even reach the page that registers an endpoint. Chart 0.18.0 moves both
       # or neither.
       #
+      # **The console moves with them, and carries nothing.** Chart
+      # `confidential-router-ui` 0.2.21 re-pins `router-ui` to the same
+      # `main-4d862f0`; no console code is in either fix. Both halves of a train
+      # ship from one revision — `verify-pins` fails a revision whose pins from
+      # `Super-Protocol/confidential-router` attest to two different commits, and
+      # a console built from a head the API is not pinned to is a question nobody
+      # should have to answer at an incident.
+      #
       # **Migration: none.** No new table, no new column — both fixes are code
       # and configuration defaults.
       #
@@ -1632,7 +1640,7 @@ components:
       # `varchar(255)` ceiling used to cut the verifier's longest sentence in
       # half and leave the reader with the clause they already believed.
 
-      version: "0.2.20"
+      version: "0.2.21"
     images:
       # Moves with the API's digest above, from the same source revision: the
       # admin section that registers an external endpoint and edits the trust
@@ -1668,7 +1676,7 @@ components:
       # and key forms refuse per field (SUP-295), and every TEE label the
       # console shows is read from published evidence (SUP-260).
       - name: ghcr.io/super-protocol/confidential-router/router-ui
-        digest: sha256:47ffdc23307f0bd99ed77cb502c8a637a2ed4b70339aed1396d8be9391205710
+        digest: sha256:6fcc947c5a8c7e355772758d055f656757b45b88a7ee3fcb62584eb41ad18e2d
     deployment:
       values:
         base:

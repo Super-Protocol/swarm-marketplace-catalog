@@ -107,5 +107,14 @@ type: application
 # characters, which is the admin section rendering the half of a sentence that
 # says "Super Protocol signed it" and not the half that corrects it. No template
 # change.
-version: 0.2.20
+# 0.2.21 (SUP-1142, SUP-1143) re-pins the console to `main-4d862f0` and **no
+# console code moves at all** — neither fix is in `apps/router-ui`. It is rebuilt
+# and re-pinned for the reason 0.2.18 wrote down: both halves of a train ship from
+# one revision, and a console built from a head the API is not pinned to is a
+# question nobody should have to answer at an incident. The repository enforces it
+# — `verify-pins` fails a revision whose pins from
+# `Super-Protocol/confidential-router` attest to two different commits — so this
+# version is what lets chart `confidential-router-api` 0.18.0 carry the audio
+# fixes at all. No template change.
+version: 0.2.21
 appVersion: "0.4.1"
