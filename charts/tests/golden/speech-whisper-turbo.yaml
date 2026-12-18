@@ -1,0 +1,724 @@
+---
+# Source: swarm-speech-server/templates/secret.yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: swarm-speech-server
+  labels:
+    helm.sh/chart: swarm-speech-server-0.1.0
+    app.kubernetes.io/name: swarm-speech-server
+    app.kubernetes.io/instance: ss
+    app.kubernetes.io/version: "0.8.3"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/component: speech-server
+type: Opaque
+stringData:
+  api-key: "goldentestspeechkeynotarealoneAAAA"
+---
+# Source: swarm-speech-server/templates/configmap.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: swarm-speech-server-weights
+  labels:
+    helm.sh/chart: swarm-speech-server-0.1.0
+    app.kubernetes.io/name: swarm-speech-server
+    app.kubernetes.io/instance: ss
+    app.kubernetes.io/version: "0.8.3"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/component: speech-server
+data:
+  manifest.json: |
+    {
+      "files": [
+        {
+          "path": "README.md",
+          "sha256": "0b54ba6aa7769ae8d03964d51c3b045d313a92741e248d03c2c258146745249c",
+          "size": 2454
+        },
+        {
+          "path": "config.json",
+          "sha256": "b0253ea6c0d3bea6b1e19e91a02acfd3b53f4467362efcb5a3e6b16c9b3a9b7e",
+          "size": 2263
+        },
+        {
+          "path": "model.bin",
+          "sha256": "e76620f83d5f5b69efd3d87e3dc180c1bd21df9fbebacfd4335e5e1efcc018da",
+          "size": 1617884929
+        },
+        {
+          "path": "preprocessor_config.json",
+          "sha256": "7ccc62c6f2765af1f3b46c00c9b5894426835a05021c8b9c01eecb6dfb542711",
+          "size": 340
+        },
+        {
+          "path": "tokenizer.json",
+          "sha256": "297b13372ac43916285644fb9687add3cc62ee2a1adb60da3dc25cc94c1871fd",
+          "size": 2710337
+        },
+        {
+          "path": "vocabulary.json",
+          "sha256": "c69260f2ab26d659b7c398f9a2b2b48ed0df16c3b47d7326782fd9cba71690c1",
+          "size": 1068114
+        }
+      ],
+      "repo": "deepdml/faster-whisper-large-v3-turbo-ct2",
+      "revision": "4df90f75321148c3a29a9e2351b7ddf8f5b115a8",
+      "totalBytes": 1621668437
+    }
+  fetch-weights.py: |
+    #!/usr/bin/env python3
+    """Fetch model weights and refuse to hand over anything the manifest did not name.
+    
+    Reads a manifest (repo, revision, files[].path/.size/.sha256), downloads each file from
+    the Hugging Face resolve endpoint at that exact revision, and verifies the sha256 while
+    writing. Idempotent: a file already on disk with the right digest is left alone, so a
+    restarted pod does not re-download 29 GiB. Fails closed: any mismatch, any short read,
+    any file the manifest does not name is an error and the destination is not marked ready.
+    
+    stdlib only, so the image that runs this can stay a plain python base.
+    """
+    import hashlib, json, os, sys, time, urllib.error, urllib.request
+    
+    CHUNK = 8 << 20
+    # How much of a file this process keeps in the page cache before handing it back
+    # to the kernel. See release() for why a fetcher that streams in 8 MiB chunks is
+    # still OOMKilled without it.
+    RELEASE = 64 << 20
+    RETRIES = 5
+    UA = "swarm-marketplace-weights-fetcher/1"
+    
+    
+    def log(msg: str) -> None:
+        print(f"[weights] {msg}", flush=True)
+    
+    
+    def release(fd: int, offset: int, length: int, dirty: bool) -> None:
+        """Hand a range of a file back to the kernel, out of the page cache.
+    
+        This is what makes the container's memory request a small number instead of
+        a gamble. A container's page cache is charged to its cgroup, and the cache
+        of a file being *written* is dirty until writeback completes — so a fetcher
+        whose own resident set never exceeds 40 MiB still drives its cgroup to the
+        limit while it writes a 4.7 GiB shard at a few hundred MiB/s, and the kernel
+        OOMKills it rather than waiting for writeback. Measured on this manifest
+        (Llama 3.2 3B, 6.00 GiB, 9 files) in a container with the limit named:
+    
+            512Mi   OOMKilled, cgroup peak 515 MiB   (the SUP-1 experience)
+            1Gi     OOMKilled, cgroup peak 1048 MiB
+            2Gi     survived, cgroup peak 2078 MiB   — i.e. the whole limit
+    
+        `POSIX_FADV_DONTNEED` drops clean pages only, so a written range is synced
+        first; a range being read is already clean and is dropped as it is hashed.
+        """
+        if not hasattr(os, "posix_fadvise"):
+            return
+        if dirty:
+            os.fsync(fd)
+        os.posix_fadvise(fd, offset, length, os.POSIX_FADV_DONTNEED)
+    
+    
+    def digest(path: str) -> str:
+        h = hashlib.sha256()
+        with open(path, "rb") as fh:
+            pending = 0
+            read = 0
+            while chunk := fh.read(CHUNK):
+                h.update(chunk)
+                read += len(chunk)
+                pending += len(chunk)
+                if pending >= RELEASE:
+                    release(fh.fileno(), read - pending, pending, dirty=False)
+                    pending = 0
+        return h.hexdigest()
+    
+    
+    def fetch(url: str, dest: str, expect_sha: str, expect_size: int) -> None:
+        tmp = dest + ".part"
+        h = hashlib.sha256()
+        written = 0
+        pending = 0
+        req = urllib.request.Request(url, headers={"User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=120) as resp, open(tmp, "wb") as out:
+            while chunk := resp.read(CHUNK):
+                out.write(chunk)
+                h.update(chunk)
+                written += len(chunk)
+                pending += len(chunk)
+                if pending >= RELEASE:
+                    out.flush()
+                    release(out.fileno(), written - pending, pending, dirty=True)
+                    pending = 0
+        if written != expect_size:
+            os.unlink(tmp)
+            raise ValueError(f"size {written} != manifest {expect_size}")
+        got = h.hexdigest()
+        if got != expect_sha:
+            os.unlink(tmp)
+            raise ValueError(f"sha256 {got} != manifest {expect_sha}")
+        os.replace(tmp, dest)
+    
+    
+    def main() -> int:
+        manifest_path = os.environ.get("WEIGHTS_MANIFEST", "/etc/model/manifest.json")
+        target = os.environ.get("WEIGHTS_DIR", "/models/current")
+        endpoint = os.environ.get("HF_ENDPOINT", "https://huggingface.co").rstrip("/")
+    
+        with open(manifest_path) as fh:
+            manifest = json.load(fh)
+        repo, revision = manifest["repo"], manifest["revision"]
+        source = os.environ.get("WEIGHTS_REPO", repo)
+    
+        os.makedirs(target, exist_ok=True)
+        ready = os.path.join(target, ".weights-ready")
+        stamp = f"{source}@{revision}"
+        if os.path.exists(ready) and open(ready).read().strip() == stamp:
+            log(f"already verified {stamp}")
+            return 0
+    
+        total = manifest["totalBytes"]
+        log(f"{stamp}: {len(manifest['files'])} files, {total / 2**30:.2f} GiB -> {target}")
+        done = 0
+        for entry in manifest["files"]:
+            rel, sha, size = entry["path"], entry["sha256"], entry["size"]
+            # Every component, not only the ones in a path with a separator in it:
+            # a bare ".." has no "/" and would otherwise reach os.path.join.
+            if rel.startswith("/") or any(part in ("", ".", "..") for part in rel.split("/")):
+                log(f"refusing suspicious manifest path {rel!r}")
+                return 1
+            dest = os.path.join(target, rel)
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            if os.path.exists(dest) and os.path.getsize(dest) == size and digest(dest) == sha:
+                log(f"ok (cached)  {rel}")
+                done += size
+                continue
+            url = f"{endpoint}/{source}/resolve/{revision}/{rel}"
+            for attempt in range(1, RETRIES + 1):
+                try:
+                    started = time.monotonic()
+                    fetch(url, dest, sha, size)
+                    took = max(time.monotonic() - started, 1e-6)
+                    done += size
+                    log(f"ok  {rel}  {size / 2**20:.0f} MiB in {took:.0f}s "
+                        f"({size / 2**20 / took:.0f} MiB/s)  [{done / total:.0%}]")
+                    break
+                except (urllib.error.URLError, OSError, ValueError, TimeoutError) as err:
+                    log(f"attempt {attempt}/{RETRIES} failed for {rel}: {err}")
+                    if attempt == RETRIES:
+                        log("giving up — weights are NOT usable, failing closed")
+                        return 1
+                    time.sleep(min(2 ** attempt, 30))
+    
+        # Nothing outside the manifest may reach the serving container.
+        named = {e["path"] for e in manifest["files"]}
+        for root, _dirs, names in os.walk(target):
+            for name in names:
+                rel = os.path.relpath(os.path.join(root, name), target)
+                if rel in named or rel == ".weights-ready":
+                    continue
+                log(f"removing unmanifested file {rel}")
+                os.unlink(os.path.join(root, name))
+    
+        with open(ready, "w") as fh:
+            fh.write(stamp + "\n")
+        log(f"verified {stamp}")
+        return 0
+    
+    
+    if __name__ == "__main__":
+        sys.exit(main())
+    
+  engine-health.py: |
+    #!/usr/bin/env python3
+    """Answer "is this endpoint serving?" rather than "is its HTTP server up?".
+    
+    Two modes, which is the whole point of the file.
+    
+        engine-health.py --load      the startup probe: load the model and prove it
+                                     transcribes, once, before the pod is ready
+        engine-health.py             the readiness and liveness probes: the model is
+                                     still resident
+    
+    Why not an HTTP probe on /health. Two reasons, and either one alone would be
+    enough.
+    
+      1. With an API key set — which this chart requires — the engine guards *every*
+         route it serves, `/health` included. An `httpGet` probe would therefore
+         need the key in the pod spec, and a pod spec is rendered into the manifests
+         and published in the evidence snapshot in clear (marketplace trap 4). Read
+         from the environment here, the key stays in the Secret where the platform
+         protects it.
+    
+      2. `/health` answers 200 from the moment uvicorn binds the port, which is
+         seconds, while the model is loaded lazily on the first request that names
+         it. A pod marked ready on that signal publishes an endpoint whose first
+         real caller waits for a 1.51 GiB model to load — and, if the volume is
+         wrong, gets a 404 or a 500 instead. "Ready" has to mean "the next
+         transcription will be answered", so the startup probe loads the model
+         through `POST /api/ps/<model>` and then puts one real request through
+         `POST /v1/audio/transcriptions`.
+    
+    The audio for that request is generated here rather than shipped: one second of
+    a quiet sine, written to a WAV in memory, with `vad_filter=false` so that the
+    decoder actually runs instead of the voice-activity filter discarding the clip
+    before it. It is a few kilobytes of bytes this file computes, so there is no
+    sample to keep true and nothing extra in the evidence snapshot.
+    
+    stdlib only.
+    """
+    import io
+    import json
+    import math
+    import os
+    import struct
+    import sys
+    import urllib.error
+    import urllib.request
+    import wave
+    
+    SAMPLE_RATE = 16000
+    PROBE_SECONDS = 1.0
+    PROBE_TONE_HZ = 440.0
+    PROBE_AMPLITUDE = 0.01  # quiet: this is a decoder exercise, not a hearing test
+    BOUNDARY = "swarm-speech-server-probe-boundary"
+    
+    
+    def log(message: str) -> None:
+        print(f"[health] {message}", flush=True)
+    
+    
+    def request(method: str, path: str, *, body: bytes | None = None,
+                content_type: str | None = None, timeout: float = 30.0):
+        base = os.environ.get("SPEECH_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
+        headers = {"User-Agent": "swarm-speech-server-health/1"}
+        key = os.environ.get("API_KEY", "")
+        if key:
+            headers["Authorization"] = f"Bearer {key}"
+        if content_type:
+            headers["Content-Type"] = content_type
+        req = urllib.request.Request(base + path, data=body, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as response:
+                return response.status, response.read()
+        except urllib.error.HTTPError as err:
+            return err.code, err.read()
+    
+    
+    def loaded_models() -> list[str]:
+        status, payload = request("GET", "/api/ps", timeout=10.0)
+        if status != 200:
+            raise RuntimeError(f"GET /api/ps answered {status}: {payload[:200]!r}")
+        return json.loads(payload).get("models") or []
+    
+    
+    def probe_wav() -> bytes:
+        frames = bytearray()
+        for index in range(int(SAMPLE_RATE * PROBE_SECONDS)):
+            value = int(PROBE_AMPLITUDE * 32767 * math.sin(2 * math.pi * PROBE_TONE_HZ * index / SAMPLE_RATE))
+            frames += struct.pack("<h", value)
+        buffer = io.BytesIO()
+        with wave.open(buffer, "wb") as out:
+            out.setnchannels(1)
+            out.setsampwidth(2)
+            out.setframerate(SAMPLE_RATE)
+            out.writeframes(bytes(frames))
+        return buffer.getvalue()
+    
+    
+    def multipart(fields: dict[str, str], filename: str, payload: bytes) -> bytes:
+        parts = bytearray()
+        for name, value in fields.items():
+            parts += f"--{BOUNDARY}\r\n".encode()
+            parts += f'Content-Disposition: form-data; name="{name}"\r\n\r\n'.encode()
+            parts += f"{value}\r\n".encode()
+        parts += f"--{BOUNDARY}\r\n".encode()
+        parts += f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'.encode()
+        parts += b"Content-Type: audio/wav\r\n\r\n"
+        parts += payload + b"\r\n"
+        parts += f"--{BOUNDARY}--\r\n".encode()
+        return bytes(parts)
+    
+    
+    def load(model: str) -> None:
+        """Bring the model into memory, idempotently."""
+        status, payload = request("POST", f"/api/ps/{model}", timeout=600.0)
+        if status not in (200, 201, 409):
+            raise RuntimeError(f"POST /api/ps/{model} answered {status}: {payload[:300]!r}")
+        log(f"model loaded ({status})")
+    
+    
+    def transcribe_once(model: str) -> None:
+        """One real request through the endpoint the listing publishes."""
+        body = multipart(
+            {"model": model, "response_format": "json", "vad_filter": "false", "temperature": "0"},
+            "probe.wav",
+            probe_wav(),
+        )
+        status, payload = request(
+            "POST", "/v1/audio/transcriptions",
+            body=body,
+            content_type=f"multipart/form-data; boundary={BOUNDARY}",
+            timeout=600.0,
+        )
+        if status != 200:
+            raise RuntimeError(f"POST /v1/audio/transcriptions answered {status}: {payload[:300]!r}")
+        # The text itself is not checked. A one-second sine has no words in it, and
+        # what this proves is that audio reached the decoder and a response came
+        # back — not what Whisper makes of a tone.
+        json.loads(payload)
+        log("transcription answered")
+    
+    
+    def main() -> int:
+        model = os.environ.get("SPEECH_MODEL_ID", "")
+        if not model:
+            log("SPEECH_MODEL_ID is not set")
+            return 1
+        starting = "--load" in sys.argv[1:]
+        try:
+            if starting:
+                load(model)
+            resident = loaded_models()
+            if model not in resident:
+                log(f"{model} is not loaded (resident: {resident or 'none'})")
+                return 1
+            if starting:
+                transcribe_once(model)
+        except (urllib.error.URLError, OSError, ValueError, RuntimeError, TimeoutError) as err:
+            log(f"not serving: {err}")
+            return 1
+        return 0
+    
+    
+    if __name__ == "__main__":
+        sys.exit(main())
+---
+# Source: swarm-speech-server/templates/pvc.yaml
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: swarm-speech-server-weights
+  labels:
+    helm.sh/chart: swarm-speech-server-0.1.0
+    app.kubernetes.io/name: swarm-speech-server
+    app.kubernetes.io/instance: ss
+    app.kubernetes.io/version: "0.8.3"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/component: speech-server
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: "4Gi"
+---
+# Source: swarm-speech-server/templates/service.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: swarm-speech-server
+  labels:
+    helm.sh/chart: swarm-speech-server-0.1.0
+    app.kubernetes.io/name: swarm-speech-server
+    app.kubernetes.io/instance: ss
+    app.kubernetes.io/version: "0.8.3"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/component: speech-server
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+      protocol: TCP
+  selector:
+    app.kubernetes.io/name: swarm-speech-server
+    app.kubernetes.io/instance: ss
+---
+# Source: swarm-speech-server/templates/deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: swarm-speech-server
+  labels:
+    helm.sh/chart: swarm-speech-server-0.1.0
+    app.kubernetes.io/name: swarm-speech-server
+    app.kubernetes.io/instance: ss
+    app.kubernetes.io/version: "0.8.3"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/component: speech-server
+spec:
+  # One. The weights volume is ReadWriteOnce, and a second replica on CPU would
+  # want a second node's worth of cores rather than sharing this one's.
+  replicas: 1
+  strategy:
+    # A rolling update would leave the new pod Pending on a ReadWriteOnce volume
+    # the old pod still holds.
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: swarm-speech-server
+      app.kubernetes.io/instance: ss
+  template:
+    metadata:
+      annotations:
+        checksum/weights: 3983a34af4b64a58918bab97e422fb2a2cafd4f32a8160b9152d519986d4983e
+      labels:
+        app.kubernetes.io/name: swarm-speech-server
+        app.kubernetes.io/instance: ss
+    spec:
+      initContainers:
+        # ---------------------------------------------------------------------
+        # Downloads the weights and refuses to hand over anything the manifest did
+        # not name, by sha256. Idempotent: a restarted pod whose volume already
+        # carries this repository at this revision reads its own `.weights-ready`
+        # stamp and returns, so a restart is seconds rather than another 1.51 GiB.
+        #
+        # It runs the engine image rather than a Python base, because the script
+        # is stdlib-only and a second image would be a second digest to keep true
+        # and a second registry to trust.
+        #
+        # It writes into the Hugging Face hub cache layout — see `model.id` in
+        # values.yaml for why the layout, and not merely the bytes, is what makes
+        # `GET /v1/models` answer `whisper-large-v3-turbo`.
+        # ---------------------------------------------------------------------
+        - name: fetch-weights
+          image: ghcr.io/speaches-ai/speaches@sha256:21e3df06d842fb7802ab470dd77c25f0e8c0d22950e8d8c6ae886e851af53ef8
+          imagePullPolicy: IfNotPresent
+          command:
+            - python3
+            - /opt/speech/fetch-weights.py
+          env:
+            - name: WEIGHTS_MANIFEST
+              value: /opt/speech/manifest.json
+            - name: WEIGHTS_DIR
+              value: "/models/hub/models--whisper-large-v3-turbo/snapshots/4df90f75321148c3a29a9e2351b7ddf8f5b115a8"
+            - name: WEIGHTS_REPO
+              value: "deepdml/faster-whisper-large-v3-turbo-ct2"
+            - name: HF_ENDPOINT
+              value: "https://huggingface.co"
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+              - ALL
+          volumeMounts:
+            - name: weights
+              mountPath: /models
+            - name: engine-files
+              mountPath: /opt/speech
+              readOnly: true
+          resources:
+            requests:
+              cpu: "2"
+              memory: "512Mi"
+            limits:
+              cpu: "2"
+              memory: "512Mi"
+      containers:
+        - name: speaches
+          image: ghcr.io/speaches-ai/speaches@sha256:21e3df06d842fb7802ab470dd77c25f0e8c0d22950e8d8c6ae886e851af53ef8
+          imagePullPolicy: IfNotPresent
+          env:
+            # The key the engine demands on every route, by reference. Its own
+            # equivalent would be a command-line argument or a plain env value,
+            # both of which are rendered into the manifests and published in the
+            # evidence snapshot in clear (marketplace trap 4).
+            - name: API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: swarm-speech-server
+                  key: api-key
+            # Where the engine finds the verified weights, and the id it serves
+            # them under. Both are read back by the health script.
+            - name: HF_HUB_CACHE
+              value: "/models/hub"
+            - name: SPEECH_MODEL_ID
+              value: "whisper-large-v3-turbo"
+            - name: SPEECH_BASE_URL
+              value: "http://127.0.0.1:8000"
+            # The init container decided what this deployment may serve. Offline
+            # mode is what stops the engine quietly fetching a file the manifest
+            # never named when something is missing or renamed — including the
+            # `POST /v1/models/{id}` route the image offers for downloading one.
+            - name: HF_HUB_OFFLINE
+              value: "1"
+            - name: TRANSFORMERS_OFFLINE
+              value: "1"
+            # CPU, stated rather than left to `auto`. The CPU image has no CUDA
+            # runtime, so `auto` resolves to the same thing — but a deployment
+            # whose device is an inference, not a decision, is one that silently
+            # changes behaviour the day somebody pins the `-cuda` tag.
+            - name: WHISPER__INFERENCE_DEVICE
+              value: cpu
+            - name: WHISPER__COMPUTE_TYPE
+              value: "int8"
+            - name: WHISPER__CPU_THREADS
+              value: "4"
+            # Never unload. The default is 300 seconds of idleness, after which
+            # the next caller pays the load again — and the readiness probe below
+            # would report the endpoint as not serving, correctly, while nothing
+            # at all was wrong with it.
+            - name: WHISPER__TTL
+              value: "-1"
+            - name: WHISPER__USE_BATCHED_MODE
+              value: "false"
+            # Everything the pod writes that is not the weights. The weights
+            # volume is the thing whose contents are verified and pruned, and the
+            # image's default cache paths are under a home directory this pod
+            # should not be writing to.
+            - name: HOME
+              value: /cache
+            - name: HF_HOME
+              value: /cache/huggingface
+            - name: XDG_CACHE_HOME
+              value: /cache/xdg
+            # The Gradio web interface the image mounts at `/` by default. Off:
+            # it is a second HTTP surface with its own dependencies on a
+            # deployment whose entire contract is two JSON routes.
+            - name: ENABLE_UI
+              value: "False"
+            - name: UVICORN_HOST
+              value: 0.0.0.0
+            - name: UVICORN_PORT
+              value: "8000"
+            - name: LOG_LEVEL
+              value: info
+            # Threads the engine's dependencies would otherwise size from the
+            # HOST's core count rather than from this cgroup — the same
+            # oversubscription `text-embeddings-server` and `swarm-doc-ingest`
+            # pin for (SUP-882). CTranslate2 itself is pinned by
+            # `WHISPER__CPU_THREADS` above; this covers what sits beside it.
+            - name: OMP_NUM_THREADS
+              value: "4"
+            # Telemetry off: this endpoint transcribes speech inside an enclave
+            # and should not be reporting anything about itself to a third party.
+            - name: DO_NOT_TRACK
+              value: "1"
+            - name: HF_HUB_DISABLE_TELEMETRY
+              value: "1"
+            - name: GRADIO_ANALYTICS_ENABLED
+              value: "False"
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+              - ALL
+          ports:
+            - name: http
+              containerPort: 8000
+              protocol: TCP
+          # ------------------------------------------------------------------
+          # Ready means the model is loaded and a transcription came back — not
+          # that uvicorn bound the port. `files/engine-health.py` says why an
+          # `httpGet` probe cannot answer either half of that here: with a key
+          # set this engine guards `/health` too, so an HTTP probe would need
+          # the key written into this pod spec in clear, and `/health` answers
+          # 200 seconds before any model is resident anyway.
+          #
+          # The startup probe is the one that loads the model, through the
+          # engine's own `POST /api/ps/<model>`, and then puts one real request
+          # through `/v1/audio/transcriptions`. Until it passes the kubelet runs
+          # neither of the two below, so the readiness and liveness probes only
+          # ever ask the cheap question: is it still resident.
+          # ------------------------------------------------------------------
+          startupProbe:
+            exec:
+              command: [python3, /opt/speech/engine-health.py, --load]
+            periodSeconds: 15
+            # The load plus one transcription, on a cold page cache and a
+            # contended node. Short of this the kubelet kills a probe that was
+            # going to succeed, and the pod restarts into the same wait.
+            timeoutSeconds: 120
+            failureThreshold: 120
+          readinessProbe:
+            exec:
+              command: [python3, /opt/speech/engine-health.py]
+            periodSeconds: 10
+            timeoutSeconds: 10
+            failureThreshold: 6
+          livenessProbe:
+            exec:
+              command: [python3, /opt/speech/engine-health.py]
+            periodSeconds: 30
+            # A transcription holds the engine's threads and `/api/ps` is served
+            # by the same event loop, so a busy server answers slowly. The
+            # embedding server beside this one was killed mid-batch for exactly
+            # that, three times in a row, before its timeouts were widened.
+            timeoutSeconds: 15
+            failureThreshold: 10
+          volumeMounts:
+            # The hub cache, which is how the engine answers "which models do I
+            # serve" at all.
+            - name: weights
+              mountPath: /models
+              readOnly: true
+            # The same bytes, a second time, at the name the engine resolves a
+            # one-word model id to. values.yaml `model.id` has the whole story;
+            # the short version is that faster-whisper takes a directory of that
+            # name over a hub lookup, and a hub id with no `/` in it is refused.
+            - name: weights
+              mountPath: /home/ubuntu/speaches/whisper-large-v3-turbo
+              subPath: hub/models--whisper-large-v3-turbo/snapshots/4df90f75321148c3a29a9e2351b7ddf8f5b115a8
+              readOnly: true
+            - name: engine-files
+              mountPath: /opt/speech
+              readOnly: true
+            - name: cache
+              mountPath: /cache
+          resources:
+            requests:
+              cpu: "4"
+              memory: "6Gi"
+            limits:
+              cpu: "4"
+              memory: "6Gi"
+      volumes:
+        - name: weights
+          persistentVolumeClaim:
+            claimName: swarm-speech-server-weights
+        - name: engine-files
+          configMap:
+            name: swarm-speech-server-weights
+        - name: cache
+          emptyDir:
+            sizeLimit: 1Gi
+---
+# Source: swarm-speech-server/templates/ingress.yaml
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: swarm-speech-server
+  labels:
+    helm.sh/chart: swarm-speech-server-0.1.0
+    app.kubernetes.io/name: swarm-speech-server
+    app.kubernetes.io/instance: ss
+    app.kubernetes.io/version: "0.8.3"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/component: speech-server
+  annotations:
+    swarm.io/exclude-evidence-fields: "/spec/rules/0/host"
+    nginx.ingress.kubernetes.io/proxy-body-size: 25m
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-request-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: "speech.conf-apps.superprotocol.dev"
+      http:
+        paths:
+          - path: "/v1/audio/transcriptions"
+            pathType: Exact
+            backend:
+              service:
+                name: swarm-speech-server
+                port:
+                  number: 8000
+          - path: "/v1/models"
+            pathType: Exact
+            backend:
+              service:
+                name: swarm-speech-server
+                port:
+                  number: 8000

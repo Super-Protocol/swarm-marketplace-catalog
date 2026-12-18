@@ -1,0 +1,55 @@
+{{- if .Values.ingress.enabled }}
+{{- /*
+The two routes this listing claims, and nothing else — `ingress.paths` says why.
+Unlike vLLM, this engine authenticates every route it has as soon as an API key
+is set, so the narrowness here is about scope rather than about exposure: the
+image also serves text-to-speech, a chat proxy, a WebSocket realtime API and a
+static console for it, none of which this listing supports.
+
+Without `ingressClassName` the object is created, the cloud registers the
+hostname and writes its DNS, and nothing serves it: the controller only picks up
+what names it.
+*/ -}}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "swarm-speech-server.fullname" . }}
+  labels:
+    {{- include "swarm-speech-server.labels" . | nindent 4 }}
+  annotations:
+    {{- /*
+    The hostname is the one field that differs between two deployments of the
+    same listing, so excluding it is what makes the evidence digest a property
+    of the version rather than of the deployment. Declared here *and* in the
+    listing's `evidence.exclude`, because the listing page shows only what the
+    definition declares.
+    */}}
+    {{- /* With TLS on, the same hostname appears a second time under
+           `/spec/tls/0/hosts/0`, and one unexcluded copy is enough to make the
+           digest a property of the deployment again. */}}
+    swarm.io/exclude-evidence-fields: {{ if .Values.ingress.tls.enabled }}"/spec/rules/0/host,/spec/tls/0/hosts/0"{{ else }}"/spec/rules/0/host"{{ end }}
+    {{- with .Values.ingress.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- if .Values.ingress.tls.enabled }}
+  tls:
+    - hosts:
+        - {{ .Values.hostname | quote }}
+      secretName: {{ .Values.ingress.tls.secretName | quote }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.hostname | quote }}
+      http:
+        paths:
+          {{- range $path := .Values.ingress.paths }}
+          - path: {{ $path | quote }}
+            pathType: {{ $.Values.ingress.pathType }}
+            backend:
+              service:
+                name: {{ include "swarm-speech-server.fullname" $ }}
+                port:
+                  number: {{ $.Values.service.port }}
+          {{- end }}
+{{- end }}

@@ -85,6 +85,13 @@ apps:
     organization: platform-team
   - path: apps/qwen3-coder-next-fp8
     organization: platform-team
+  # Speech-to-text, and the first listing in this family that needs no card
+  # (SUP-1127). Published by the platform team for the same reason the rest of
+  # the model-serving family is: the weights are OpenAI's and the engine is
+  # somebody else's, and what this listing stands behind is the pinning, the
+  # evidence and the confidential execution.
+  - path: apps/whisper-large-v3-turbo
+    organization: platform-team
   - path: apps/confidential-s3
     organization: acme-corp
   - path: apps/rag-agent

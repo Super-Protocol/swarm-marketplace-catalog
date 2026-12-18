@@ -1,6 +1,6 @@
 # Smoke
 
-Four scripts. Three are per listing — `run.sh` for confidential-router,
+Five scripts. Three are per listing — `run.sh` for confidential-router,
 `confidential-s3.sh` for confidential-s3, `confidential-rag.sh` for Confidential RAG — and
 the first two build the images from a checkout of the application's repository, install the
 chart into a throwaway kind cluster with an ingress controller in front of it, and then ask
@@ -17,6 +17,39 @@ It also runs with **pod → kube-apiserver blocked**, which is what a cluster sp
 its tenant pods and what the 0.1.0 chart could not bootstrap behind (SUP-215). Behind that
 block the Kubernetes-DCS version sits at 0/3 forever; this run is the evidence that the
 etcd version does not.
+
+## swarm-speech-server
+
+```bash
+charts/tests/smoke/speech-server.sh
+KEEP=1 charts/tests/smoke/speech-server.sh      # leave the cluster up to poke at
+```
+
+Per chart, and it needs no card — which is the claim it is there to prove. A throwaway kind
+cluster with ingress-nginx in front of it, the chart installed from its own case values, and
+then the four things the Whisper listing promises, asked through the Ingress rather than
+through a port-forward.
+
+The one worth reading the script for is the first. **"Ready" has to mean "serving"**, and this
+engine makes that hard in two independent ways: `GET /health` answers 200 from the moment
+uvicorn binds its port, and the model is loaded lazily on the first request that names it. A
+pod marked ready on `/health` publishes a hostname whose first real caller waits out a 1.51 GiB
+load — or gets a 404 if the volume is wrong. The chart's answer is an exec probe that loads the
+model and transcribes once before the pod is ready; the smoke's answer is to count the engine's
+own `Model … loaded` log lines before and after the first client request. A timing threshold
+would be the obvious test and a bad one: this runs on a shared CPU where a cold transcription
+and a warm one are not reliably far apart.
+
+Then: a real transcription of eleven seconds of speech, from weights the init container
+hash-checked against the attested manifest, with the expected words in it; the same request
+with no key and with a wrong key, both refused with **403** — the engine's own status, asserted
+as such, because nothing in front of it could turn either into a 401; `GET /v1/models` naming
+`whisper-large-v3-turbo` and nothing else; and four routes the listing does not claim —
+text-to-speech, translations, `/health` and `/api/ps` — answering 404 through the Ingress.
+
+First run fetches 1.51 GiB of weights into the cluster's volume. That is the slow part and it
+is the point: the fetcher, the manifest and the hub-cache layout the engine discovers the model
+from are all exercised by it.
 
 ## confidential-rag
 

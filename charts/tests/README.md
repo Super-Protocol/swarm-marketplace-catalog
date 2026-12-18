@@ -42,6 +42,7 @@ The release name and namespace are fixed per listing (`cr` / `confidential-route
 | `s3-explicit-credentials` | a real master key and a real Garage credential instead of seeds; the chart checks both shapes rather than trusting them |
 | `s3-large-volumes` | the large end of the form, and the engine's layout capacity, which is derived from the data volume rather than set beside it |
 | `model-server-two-engines` | two models on one card (SUP-332): the `engines` shape — one container, two command lines in the attested `engines.json`, a weights manifest and a prefix each, and the only case with no listing behind it, because nothing published serves two models yet |
+| `speech-whisper-turbo` | the CPU speech server (SUP-1127): Whisper large-v3-turbo through faster-whisper, with no card anywhere in the render — the one listing in the model-serving family that reserves no GPU, and the only chart here whose readiness is an exec script because its engine authenticates `/health` and loads its model lazily |
 
 The model server was otwld's `ollama` chart up to listing 0.12.x. It is
 `confidential-router-ollama` from 0.13.0, because a router serving only external
@@ -119,6 +120,22 @@ cannot answer the question:
   apart are all this repository's job now. Exercised with fake engines — an engine is whatever
   `engines.json` says it is — over every promise `files/run-engines.py` makes, plus the readiness
   probe beside it, which is the only thing that makes "Ready" mean both models.
+
+- **The CPU speech server keeps its guarantees in the render** (`speech_server.py`). Five
+  properties a golden diff restates rather than asserts. (1) **No GPU anywhere** — the listing's
+  distinguishing claim is Whisper on CPU with the card left to the generation model, and a
+  `runtimeClassName`, a GPU resource of any value or a `-cuda` tag renders, lints and goldens
+  perfectly. Note that `nvidia.com/gpu: "0"` is a failure *here* while being mandatory in
+  `text-embeddings-server`: that chart is a component that can land in a space holding a card,
+  where a LimitRange would default a missing request to the reserved count; this one is a listing
+  whose space reserves no GPU at all. (2) **The three weight paths agree** — the fetcher's
+  `WEIGHTS_DIR`, the engine's `HF_HUB_CACHE` and the `subPath` of the second mount that makes a
+  one-word model id resolve to a local directory are written in three places, and a disagreement
+  between any two is a pod that starts, passes its probes and serves nothing. (3) **Ready means
+  loaded** — no probe is an `httpGet` (with a key set this engine authenticates `/health`, so an
+  HTTP probe would need the key in the pod spec in clear) and the startup probe is the one that
+  loads, because `/health` answers 200 long before any model is resident. (4) The key is by
+  reference only. (5) The two published routes reach the Service that exists.
 
 - **Every image pinned by a real digest** (`digests.py`). The cases set their image digests
   explicitly, so the goldens stay stable across an image bump — and say nothing about what the

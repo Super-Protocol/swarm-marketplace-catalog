@@ -21,12 +21,12 @@ cd "$root"
 # only for the label: those charts address one another by `<release>-<subchart>` and the
 # listing resolves the same names through `{{ components.agent.release }}`, so a golden taken
 # under a different release name would not be the deployment anybody gets.
-release_for()   { case "$1" in confidential-s3) printf 'cs3' ;; confidential-clinical-documentation) printf 'ccd' ;; rapids-singlecell-notebook) printf 'sc' ;; transaction-model-notebook) printf 'tfm' ;; text-embeddings-server|milvus-standalone|confidential-rag) printf 'rag' ;; confidential-vulnerability-analysis) printf 'va' ;; patroni-postgresql) printf 'pg' ;; swarm-model-server) printf 'ms' ;; swarm-doc-ingest) printf 'di' ;; conversational-analyst-*) printf 'analyst' ;; *) printf 'cr' ;; esac; }
-namespace_for() { case "$1" in confidential-s3) printf 'confidential-s3' ;; confidential-clinical-documentation) printf 'clinical-doc' ;; rapids-singlecell-notebook) printf 'single-cell' ;; transaction-model-notebook) printf 'transaction-model' ;; text-embeddings-server|milvus-standalone|confidential-rag) printf 'confidential-rag' ;; confidential-vulnerability-analysis) printf 'vuln-analysis' ;; patroni-postgresql) printf 'patroni' ;; swarm-model-server) printf 'model-server' ;; swarm-doc-ingest) printf 'doc-ingest' ;; conversational-analyst-*) printf 'conversational-analyst' ;; *) printf 'confidential-router' ;; esac; }
+release_for()   { case "$1" in confidential-s3) printf 'cs3' ;; confidential-clinical-documentation) printf 'ccd' ;; rapids-singlecell-notebook) printf 'sc' ;; transaction-model-notebook) printf 'tfm' ;; text-embeddings-server|milvus-standalone|confidential-rag) printf 'rag' ;; confidential-vulnerability-analysis) printf 'va' ;; patroni-postgresql) printf 'pg' ;; swarm-model-server) printf 'ms' ;; swarm-speech-server) printf 'ss' ;; swarm-doc-ingest) printf 'di' ;; conversational-analyst-*) printf 'analyst' ;; *) printf 'cr' ;; esac; }
+namespace_for() { case "$1" in confidential-s3) printf 'confidential-s3' ;; confidential-clinical-documentation) printf 'clinical-doc' ;; rapids-singlecell-notebook) printf 'single-cell' ;; transaction-model-notebook) printf 'transaction-model' ;; text-embeddings-server|milvus-standalone|confidential-rag) printf 'confidential-rag' ;; confidential-vulnerability-analysis) printf 'vuln-analysis' ;; patroni-postgresql) printf 'patroni' ;; swarm-model-server) printf 'model-server' ;; swarm-speech-server) printf 'speech-server' ;; swarm-doc-ingest) printf 'doc-ingest' ;; conversational-analyst-*) printf 'conversational-analyst' ;; *) printf 'confidential-router' ;; esac; }
 
 RELEASE=cr
 NAMESPACE=confidential-router
-CHARTS=(confidential-router-api confidential-router-litellm confidential-router-ollama confidential-router-ui confidential-s3 patroni-postgresql swarm-model-server rapids-singlecell-notebook transaction-model-notebook swarm-doc-ingest
+CHARTS=(confidential-router-api confidential-router-litellm confidential-router-ollama confidential-router-ui confidential-s3 patroni-postgresql swarm-model-server swarm-speech-server rapids-singlecell-notebook transaction-model-notebook swarm-doc-ingest
         conversational-analyst-platform conversational-analyst-embeddings conversational-analyst-identity conversational-analyst-agent conversational-analyst-gateway conversational-analyst-grounding
         text-embeddings-server milvus-standalone confidential-rag confidential-vulnerability-analysis
         confidential-clinical-documentation)
@@ -77,6 +77,7 @@ for chart in "${CHARTS[@]}"; do
     confidential-s3) values="charts/tests/cases/s3-default.yaml" ;;
     patroni-postgresql) values="charts/tests/cases/patroni-default.yaml" ;;
     swarm-model-server) values="charts/tests/cases/model-server-llama.yaml" ;;
+    swarm-speech-server) values="charts/tests/cases/speech-whisper-turbo.yaml" ;;
     rapids-singlecell-notebook) values="charts/tests/cases/single-cell-default.yaml" ;;
     transaction-model-notebook) values="charts/tests/cases/transaction-model-default.yaml" ;;
     swarm-doc-ingest) values="charts/tests/cases/doc-ingest-component.yaml" ;;
@@ -1692,7 +1693,8 @@ note "each model listing declares the exclusion its chart annotates"
 for pair in "llama-3-2-3b-instruct:model-server-llama" \
             "gemma-2-2b-it:model-server-gemma" \
             "qwen3-coder-30b-a3b-instruct-fp8:model-server-qwen-fp8" \
-            "qwen3-coder-next-fp8:model-server-qwen-next-fp8"; do
+            "qwen3-coder-next-fp8:model-server-qwen-next-fp8" \
+            "whisper-large-v3-turbo:speech-whisper-turbo"; do
   app="${pair%%:*}"
   case_name="${pair##*:}"
   if output=$(python3 - "apps/$app/app.yaml" "charts/tests/golden/$case_name.yaml" <<'PYTHON'
@@ -2040,7 +2042,7 @@ else
   printf '%s\n' "$output" | sed 's/^/        /'
 fi
 
-for app in llama-3-2-3b-instruct gemma-2-2b-it qwen3-coder-30b-a3b-instruct-fp8 qwen3-coder-next-fp8; do
+for app in llama-3-2-3b-instruct gemma-2-2b-it qwen3-coder-30b-a3b-instruct-fp8 qwen3-coder-next-fp8 whisper-large-v3-turbo; do
   if output=$(python3 - "apps/$app/app.yaml" <<'PYTHON'
 import pathlib, sys, yaml
 sys.path.insert(0, "charts/tests/smoke")
@@ -2093,6 +2095,165 @@ PYTHON
     fail "$app: $output"
   fi
 done
+
+# ---------------------------------------------------------------------------
+# Whisper large-v3-turbo on CPU (SUP-1127). A second engine, and a second chart,
+# because `swarm-model-server` cannot be configured into this one: it is
+# `runtimeClassName: nvidia` with `nvidia.com/gpu: 1` by contract and it runs
+# `vllm serve`, and vLLM's Whisper path is CUDA-only. What this listing claims
+# that no other one here does is that there is no card involved at all, which is
+# the first thing checked below.
+# ---------------------------------------------------------------------------
+note "the speech server renders every object it is supposed to"
+inventory_shape swarm-speech-server speech-whisper-turbo swarm-speech-server
+
+note "swarm-speech-server pins its image by a real digest"
+if output=$(python3 charts/tests/digests.py swarm-speech-server); then
+  printf '%s\n' "$output"
+else
+  printf '%s\n' "$output"
+  fail "charts/tests/digests.py swarm-speech-server"
+fi
+
+# Five properties of the render that a golden diff restates rather than asserts:
+# no GPU anywhere, the three weight paths agreeing, the probes meaning what the
+# chart says they mean, the key staying in its Secret, and the two published
+# routes going to the Service that exists. The file says why each one is here.
+note "the speech server keeps its guarantees in the render"
+if output=$(python3 charts/tests/speech_server.py 2>&1); then
+  printf '%s\n' "$output"
+else
+  printf '%s\n' "$output"
+  fail "charts/tests/speech_server.py"
+fi
+
+note "every image the speech listing renders is declared by its listing"
+if output=$(python3 charts/tests/declared_images.py whisper-large-v3-turbo engine \
+      swarm-speech-server charts/tests/cases/speech-whisper-turbo.yaml); then
+  printf '%s\n' "$output"
+else
+  printf '%s\n' "$output"
+  fail "charts/tests/declared_images.py whisper-large-v3-turbo"
+fi
+
+note "the heaviest pod the speech listing renders is within its declared maxPod"
+if output=$(python3 charts/tests/max_pod.py whisper-large-v3-turbo \
+      engine:swarm-speech-server:speech-whisper-turbo); then
+  printf '%s\n' "$output"
+else
+  printf '%s\n' "$output"
+  fail "charts/tests/max_pod.py whisper-large-v3-turbo"
+fi
+
+note "two consumers of the speech listing attest the same snapshot"
+if output=$(python3 charts/tests/evidence_drift.py swarm-speech-server \
+      charts/tests/cases/speech-whisper-turbo.yaml whisper-large-v3-turbo \
+      'hostname={t}.conf-apps.superprotocol.dev' \
+      'apiKey=KEY{t}0123456789abcdefABCDEFGHIJKL'); then
+  printf '%s\n' "$output"
+else
+  printf '%s\n' "$output"
+  fail "charts/tests/evidence_drift.py swarm-speech-server"
+fi
+
+# Each of these deploys cleanly and then does not work, or works while claiming
+# something untrue about itself.
+note "the speech server refuses what would deploy cleanly and not work"
+speech_ss=(helm template ss charts/swarm-speech-server --namespace speech-server
+           --values charts/tests/cases/speech-whisper-turbo.yaml)
+
+# The one that is not an error anywhere else in the stack: CTranslate2 falls back
+# to float32 on a device that cannot execute the type it was given, so a float16
+# compute type is a deployment three times slower than its operator believes and
+# nothing says so.
+refuses "a compute type a CPU cannot execute" "not a type CTranslate2 can execute on a CPU" \
+  "${speech_ss[@]}" --set model.computeType=float16
+
+refuses "a thread pool larger than the container's CPU limit" "does not transcribe faster" \
+  "${speech_ss[@]}" --set model.cpuThreads=8
+
+refuses "less than one whole core" "less than one whole core" \
+  "${speech_ss[@]}" --set resources.cpu=500m
+
+# The engine discovers which repository on its volume is a servable speech model
+# by reading the model card. Without it the pod starts, `/v1/models` answers with
+# an empty list and every transcription is a 404 — and the only thing wrong is a
+# file somebody pruned from the manifest for looking like documentation.
+nocard="$(mktemp)"
+python3 - charts/tests/cases/speech-whisper-turbo.yaml "$nocard" <<'PYTHON'
+import sys, yaml
+values = yaml.safe_load(open(sys.argv[1]))
+weights = values["model"]["weights"]
+card = next(entry for entry in weights["files"] if entry["path"] == "README.md")
+weights["files"] = [entry for entry in weights["files"] if entry["path"] != "README.md"]
+weights["totalBytes"] -= card["size"]
+yaml.safe_dump(values, open(sys.argv[2], "w"))
+PYTHON
+refuses "a manifest with no model card in it" "the engine only \*finds\* it at all" \
+  helm template ss charts/swarm-speech-server --namespace speech-server --values "$nocard"
+rm -f "$nocard"
+
+refuses "a volume that cannot hold the weights" "the download would fail with the volume full" \
+  "${speech_ss[@]}" --set persistence.size=1Gi
+
+# The same arithmetic for the other volume shape, where being over the size is
+# worse: an emptyDir past its `sizeLimit` does not fail the write, the kubelet
+# evicts the pod — a restart loop rather than an error message.
+refuses "an emptyDir that cannot hold the weights" "would have the pod evicted" \
+  "${speech_ss[@]}" --set persistence.enabled=false --set persistence.size=1Gi
+
+refuses "a published endpoint with no key" "would hand the deployment's CPU" \
+  "${speech_ss[@]}" --set apiKey= --set existingSecret=
+
+refuses "a hostname-less published endpoint" "there is no name to serve on" \
+  "${speech_ss[@]}" --set hostname=
+
+refuses "publishing a route outside /v1" "this chart publishes the two routes the listing claims" \
+  "${speech_ss[@]}" --set 'ingress.paths[0]=/health'
+
+refuses "a branch name where a commit sha belongs" "not a 40-character commit sha" \
+  "${speech_ss[@]}" --set-string model.weights.revision=main
+
+# TLS is off in every listing because the platform terminates it, but if anyone
+# turns it on the hostname appears a second time under /spec/tls/0/hosts/0.
+note "the speech server's hostname stays excluded when TLS is switched on"
+speech_tls="$(mktemp)"
+if helm template ss charts/swarm-speech-server --namespace speech-server \
+      --values charts/tests/cases/speech-whisper-turbo.yaml \
+      --set ingress.tls.enabled=true --set ingress.tls.secretName=tls > "$speech_tls" 2>&1 \
+   && python3 - "$speech_tls" <<'PYTHON'
+import sys, yaml
+ingress = next(d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d["kind"] == "Ingress")
+pointers = {p.strip() for p in
+            ingress["metadata"]["annotations"]["swarm.io/exclude-evidence-fields"].split(",")}
+host = ingress["spec"]["rules"][0]["host"]
+if ingress["spec"]["tls"][0]["hosts"] != [host]:
+    sys.exit("the TLS block does not carry the hostname this test assumes")
+for expected in ("/spec/rules/0/host", "/spec/tls/0/hosts/0"):
+    if expected not in pointers:
+        sys.exit(f"{expected} is not excluded: {sorted(pointers)}")
+PYTHON
+then
+  pass "both /spec/rules/0/host and /spec/tls/0/hosts/0 are excluded"
+else
+  fail "a TLS-enabled render leaves the hostname in the snapshot"
+  sed 's/^/        /' "$speech_tls"
+fi
+rm -f "$speech_tls"
+
+# The fetcher is the same file as swarm-model-server's, copied rather than shared
+# because a chart published to an append-only repository carries its own bytes.
+# Copied is not the same as current, and a divergence here is a weights fetcher
+# whose guarantees were fixed once in one place.
+note "the speech server's weights fetcher is the one that was tested"
+if diff -u charts/swarm-model-server/files/fetch-weights.py \
+          charts/swarm-speech-server/files/fetch-weights.py > /tmp/speech-fetcher-diff.$$ 2>&1; then
+  pass "byte-identical to charts/swarm-model-server/files/fetch-weights.py"
+else
+  fail "the two copies of fetch-weights.py have diverged"
+  sed 's/^/        /' /tmp/speech-fetcher-diff.$$
+fi
+rm -f /tmp/speech-fetcher-diff.$$
 
 # ---------------------------------------------------------------------------
 # Confidential RAG (SUP-840), ported from NVIDIA's open RAG reference

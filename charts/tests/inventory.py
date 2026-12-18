@@ -158,6 +158,19 @@ EXPECTED = {
     # different ConfigMap from a different branch of the same template, which is
     # exactly where a lost `---` would glue two objects into one document and a
     # golden diff would say nothing (SUP-332).
+    # The CPU speech server (SUP-1127). One pod, six objects, and the object that
+    # matters most by its absence is a second Deployment: the engine and the
+    # weights fetcher are one pod, because an init container is what makes
+    # "verified before it serves" an ordering the kubelet enforces rather than a
+    # race between two workloads.
+    "swarm-speech-server": {
+        ("ConfigMap", "swarm-speech-server-weights"),
+        ("Deployment", "swarm-speech-server"),
+        ("Ingress", "swarm-speech-server"),
+        ("PersistentVolumeClaim", "swarm-speech-server-weights"),
+        ("Secret", "swarm-speech-server"),
+        ("Service", "swarm-speech-server"),
+    },
     "swarm-model-server": {
         ("ConfigMap", "swarm-model-server-weights"),
         ("Deployment", "swarm-model-server"),

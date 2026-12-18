@@ -1,0 +1,10 @@
+apiVersion: v2
+name: swarm-speech-server
+description: An authenticated, OpenAI-compatible speech-to-text endpoint — `/v1/audio/transcriptions` — served on CPU by faster-whisper from weights pinned by sha256.
+type: application
+version: 0.1.0
+# speaches, the OpenAI-compatible server in front of faster-whisper. Bumping it is
+# a chart change rather than an image bump: the model-discovery rules, the
+# configuration keys and the authentication behaviour all move with it, and the
+# readiness script in files/ talks to its `/api/ps` endpoint.
+appVersion: "0.8.3"

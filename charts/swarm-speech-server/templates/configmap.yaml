@@ -1,0 +1,24 @@
+{{- include "swarm-speech-server.validate" . -}}
+{{- /*
+Three documents the deployment's evidence is supposed to contain.
+
+`manifest.json` names every weight file this deployment may serve, by sha256.
+`fetch-weights.py` is the code that enforces it. `engine-health.py` is what
+decides the pod is ready, and it is here rather than in the Deployment's probe
+commands for the same reason: a verifier reading the published evidence can see
+which bytes were admitted, the rule that admitted them, *and* the test the
+deployment had to pass before it was called ready.
+*/ -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "swarm-speech-server.fullname" . }}-weights
+  labels:
+    {{- include "swarm-speech-server.labels" . | nindent 4 }}
+data:
+  manifest.json: |
+    {{- toPrettyJson (dict "repo" .Values.model.weights.repo "revision" .Values.model.weights.revision "totalBytes" (int64 .Values.model.weights.totalBytes) "files" .Values.model.weights.files) | nindent 4 }}
+  fetch-weights.py: |
+    {{- .Files.Get "files/fetch-weights.py" | nindent 4 }}
+  engine-health.py: |
+    {{- .Files.Get "files/engine-health.py" | nindent 4 }}

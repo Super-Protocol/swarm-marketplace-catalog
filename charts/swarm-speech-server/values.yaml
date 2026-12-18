@@ -1,0 +1,297 @@
+# The engine, pinned by digest for the reason every image in this repository is:
+# the deployment's evidence names what is running, and only a digest survives a
+# moved tag (marketplace spec §2.7). `tag` is used only when `digest` is emptied
+# for a local build, and records which tag the digest was resolved from.
+#
+# ---------------------------------------------------------------------------
+# Why the `-cpu` build, and why speaches at all.
+#
+# This chart serves Whisper on a CPU, which rules vLLM out: its Whisper path is
+# CUDA-only, so `swarm-model-server` — a `runtimeClassName: nvidia` chart that
+# runs `vllm serve` — cannot be made to do this by configuration. The CPU engine
+# is CTranslate2 through faster-whisper, and speaches is the OpenAI-compatible
+# server in front of it: `POST /v1/audio/transcriptions`, `GET /v1/models`, an
+# API key on every route.
+#
+# `0.8.3-cpu` rather than `0.8.3-cuda` is not only smaller (852 MiB of layers
+# against a CUDA image several times that): the CUDA build's `ctranslate2`
+# wheel wants a driver this pod will never see.
+#
+# The digest below is the multi-architecture index digest, so the node pulls the
+# build for its own architecture and the pin still names exactly one set of
+# bytes.
+# ---------------------------------------------------------------------------
+image:
+  registry: ghcr.io
+  repository: speaches-ai/speaches
+  digest: sha256:21e3df06d842fb7802ab470dd77c25f0e8c0d22950e8d8c6ae886e851af53ef8
+  tag: 0.8.3-cpu
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+engine:
+  # The image's own `WORKDIR`, and this chart has to know it rather than assume
+  # it. See `model.id` for what is mounted there and why.
+  workingDir: /home/ubuntu/speaches
+  # Where the verified weights are laid out, in the layout the engine discovers
+  # models from. Not a user-facing choice.
+  cacheDir: /models/hub
+
+model:
+  # ---------------------------------------------------------------------------
+  # The name this endpoint advertises on `GET /v1/models`, and therefore the name
+  # a client — or a Confidential Router registering this as an external endpoint
+  # — asks for in the `model` field of a transcription request.
+  #
+  # It is also two paths, which is why it has no slash in it and is validated
+  # against a stricter pattern than a model id would otherwise need.
+  #
+  # The engine answers "which models do I serve" by scanning a Hugging Face hub
+  # cache and reading each repository's model card, so a served model's id *is*
+  # its directory name there: `<cacheDir>/models--<id>/snapshots/<revision>`.
+  # Writing the weights under `models--whisper-large-v3-turbo` is what makes
+  # `/v1/models` say `whisper-large-v3-turbo` instead of the conversion
+  # repository's own four-word name.
+  #
+  # The same directory is mounted a second time, at `<engine.workingDir>/<id>`,
+  # and that is not redundancy. faster-whisper resolves the id it is handed in
+  # this order: a directory of that name, then one of its own size aliases
+  # (`large-v3-turbo`, `turbo`, …), then a hub repository — and a hub repository
+  # id without a `/` in it is refused outright, which a one-word id is. With the
+  # directory mounted beside the engine's working directory the first branch
+  # wins, the weights are loaded from the volume this chart verified, and no
+  # `huggingface_hub` resolution happens at all. Both mounts are read-only and
+  # both are the same PersistentVolumeClaim; nothing is copied.
+  # ---------------------------------------------------------------------------
+  id: whisper-large-v3-turbo
+
+  # --------------------------------------------------------------------------
+  # The weights, pinned file by file.
+  #
+  # The manifest is rendered into a ConfigMap, which means it is part of what the
+  # cloud digests and signs: the bytes this deployment will serve are named, by
+  # sha256, inside its published evidence. The init container downloads each file
+  # from `repo` at `revision`, hashes it while writing, and refuses to mark the
+  # volume ready on any mismatch — so "the evidence pins the weights" is a
+  # property of the running deployment, not a claim about it.
+  #
+  # `files` is not optional and not advisory. A manifest with no entries, or an
+  # entry without a sha256, fails the render.
+  #
+  # One file in it is unusual and deliberate: `README.md`. For a safetensors
+  # checkpoint a model card is documentation; here it is load-bearing, because
+  # the engine decides whether a cached repository is a servable speech model by
+  # reading `library_name: ctranslate2` and the task tag out of that card. A
+  # deployment without it serves nothing and `GET /v1/models` answers `[]`.
+  #
+  # Regenerate with:
+  #   scripts/model-weights-manifest.py --format ctranslate2 <repo>
+  # --------------------------------------------------------------------------
+  weights:
+    repo: ""
+    revision: ""
+    totalBytes: 0
+    files: []
+    # Where to fetch from. The Hugging Face resolve endpoint by default; a mirror
+    # is fine precisely because every file is hash-checked afterwards.
+    endpoint: https://huggingface.co
+
+  # CTranslate2's compute type, which is the quantisation the weights are *run*
+  # at rather than the one they are stored at — a CTranslate2 checkpoint holds
+  # one set of bytes and the type is chosen when the model is loaded.
+  #
+  # `int8` is the default because it is the only one that keeps this model near
+  # real time on a handful of cores. Measured on an 8-vCPU Xeon Platinum 8370C,
+  # one request at a time, `cpuThreads: 4` and `cpu: "4"`, on 110 s of speech:
+  #
+  #   int8      41-44 s   real-time factor ~0.38   1.3 GiB resident
+  #   float32   ~3x int8                           3.3 GiB resident
+  #
+  # Only the types CTranslate2 can actually execute on a CPU are accepted. The
+  # float16 family is refused rather than silently downgraded: CTranslate2 falls
+  # back to float32 on a device that cannot run the type asked for, which is a
+  # deployment that is three times slower than its operator believes.
+  computeType: int8
+
+  # CTranslate2's `intra_threads`: how many threads one transcription may use.
+  #
+  # Checked at render time against the container's own CPU limit, because the
+  # number above it is not a faster deployment — the pool oversubscribes the
+  # cgroup and the work turns into context switching. Measured on the same host
+  # and clip as above: 4 threads on 4 CPUs took 41-44 s; 8 threads on 8 CPUs
+  # took 47-50 s, and 4 threads on 8 CPUs 43 s. That host has exactly 8 vCPUs,
+  # so its 8-thread rows are contended with everything else on it; the ordering
+  # is the point, not the seconds.
+  cpuThreads: 4
+
+  # faster-whisper's `BatchedInferencePipeline`. Off, and that is measured rather
+  # than conservative: on the 110 s clip it is about 20% faster (33-34 s against
+  # 41-44 s), and on an 11 s clip it is about 30% *slower* (14-16 s against
+  # 10-11 s), because the pipeline's own setup costs more than it saves on a
+  # short request. A deployment that serves short utterances — which is what a
+  # chat client sends — is better off without it.
+  batched: false
+
+  # There is deliberately no `vadFilter` here. Voice-activity filtering — which
+  # drops the non-speech stretches before the decoder sees them, and is what
+  # stops Whisper hallucinating confidently over silence — is on, and the engine
+  # does not let a deployment change that: its default lives in a pydantic
+  # PRIVATE attribute (`Config._unstable_vad_filter`), which is not a settings
+  # field and is therefore not populated from the environment. A value here
+  # would render, validate and do nothing. A client that needs the raw behaviour
+  # sends `vad_filter=false` with the request, which does work.
+
+# The key the engine demands on every route it serves. It reaches the container
+# through a Secret as `API_KEY` — never as an argument, because arguments are
+# rendered into the manifests and land in the evidence snapshot in clear
+# (marketplace trap 4).
+#
+# The chart refuses to render without one. A transcription endpoint on a public
+# hostname with no key is somebody else's speech-to-text service.
+apiKey: ""
+existingSecret: ""
+existingSecretKey: api-key
+
+# The public name this endpoint answers on. Required when the ingress is on.
+hostname: ""
+
+ingress:
+  enabled: true
+  # Without a class the object is created, the cloud registers the hostname and
+  # writes its DNS, and nothing serves it — the controller only picks up what
+  # names it. This is marketplace trap 1 and it reads as a DNS fault for an hour.
+  className: nginx
+  # `Exact`, not `Prefix`, and that is the one ingress decision in this chart
+  # with a consequence rather than a preference. `/v1/models` as a prefix also
+  # routes `/v1/models/{id}`, and the engine serves three methods there: `GET`
+  # (harmless), `POST` (download a model from Hugging Face at request time) and
+  # `DELETE` (`shutil.rmtree` over the model's directory). Offline mode refuses
+  # the download and the read-only mounts refuse the delete — both verified,
+  # both answering 500 — but a route whose only defence is a mount flag is a
+  # route this listing should not be publishing at all. Exact paths mean the
+  # ingress answers 404 before the engine is reached.
+  pathType: Exact
+  # Exactly the two routes this listing claims to serve, and nothing else.
+  #
+  # Authentication is not the reason for the narrowness — unlike vLLM, this
+  # engine guards every route it has, `/health` included, as soon as an API key
+  # is set. Scope is: the image also carries text-to-speech (`/v1/audio/speech`),
+  # a chat proxy, a WebSocket realtime API and a static console for it, and none
+  # of that is part of this listing.
+  #
+  # `/v1/audio/translations` — Whisper's translate-to-English task — is left out
+  # for the same reason and not because it would fail: it is out of scope for the
+  # first version (SUP-1126) and an unpublished route is one nobody has to
+  # support.
+  paths:
+    - /v1/audio/transcriptions
+    - /v1/models
+  annotations:
+    # A transcription is one request that occupies the engine for a good fraction
+    # of the audio's own length, and the default 60-second read timeout cuts off
+    # anything past about two and a half minutes of speech.
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    # The OpenAI limit for this endpoint is 25 MiB, which is what a client will
+    # have been written against.
+    nginx.ingress.kubernetes.io/proxy-body-size: 25m
+    # The request body is an audio file, and buffering a 25 MiB upload to disk
+    # before the engine sees any of it adds latency for nothing.
+    nginx.ingress.kubernetes.io/proxy-request-buffering: "off"
+  tls:
+    enabled: false
+    secretName: ""
+
+service:
+  type: ClusterIP
+  port: 8000
+  targetPort: 8000
+
+# The weights volume. It survives a restart, which is the difference between a
+# pod that comes back in seconds and one that re-downloads 1.51 GiB first.
+#
+# `size` left empty is sized from the manifest: the weights' bytes plus a tenth
+# for the `.part` file being written, rounded up to whole GiB.
+persistence:
+  enabled: true
+  size: ""
+  storageClass: ""
+  accessMode: ReadWriteOnce
+
+# requests and limits are one map on purpose: a tenant cluster space sets
+# `maxLimitRequestRatio: 1`, so a pod whose request differs from its limit is
+# refused outright.
+#
+# No `nvidia.com/gpu` is rendered anywhere in this chart, which is the one thing
+# that distinguishes it from `text-embeddings-server` — the other CPU engine
+# here, which declares an explicit `nvidia.com/gpu: "0"` on every container. That
+# zero exists because a *component* can be installed into a cluster space that
+# reserved a card, where the LimitRange defaults a missing GPU request to the
+# reserved count and a CPU container quietly acquires the device the generation
+# engine needs. A listing that deploys this chart reserves no GPU, so its cluster
+# space has no GPU in its quota and nothing to default from. A future listing
+# that composes this chart *beside* a GPU engine has to add that zero back —
+# `tes.resources` in charts/text-embeddings-server/templates/_helpers.tpl is the
+# shape of it.
+resources:
+  cpu: "4"
+  memory: 6Gi
+
+# The init container only downloads and hashes. 512Mi is the number
+# `swarm-model-server` measured for the same script: it streams in 8 MiB chunks
+# and hands each 64 MiB back to the kernel, so its cgroup peak is bounded by that
+# window rather than by the size of the file (SUP-839).
+fetcher:
+  resources:
+    cpu: "2"
+    memory: 512Mi
+
+# The engine writes a Hugging Face cache and an XDG cache. The weights volume is
+# not the place for them — it is the thing whose contents are verified and pruned
+# — so they go to an emptyDir that is thrown away with the pod. Small, because
+# nothing is downloaded at run time: the pod runs with the hub offline.
+cache:
+  size: 1Gi
+
+# How long the model may take to load before the kubelet gives up, and how
+# tolerant the two probes that follow are.
+#
+# `startupSeconds` becomes a `failureThreshold` of `startupSeconds / 15`, which
+# is a count of ATTEMPTS at one every 15 s rather than a wall-clock deadline.
+# While the server is still binding its port each attempt fails in
+# milliseconds, so the two are the same number; an attempt that reaches a server
+# busy loading the model instead blocks for up to `timeoutSeconds` (120), so the
+# absolute worst case is longer than the name suggests. Read it as "120 goes at
+# it", not as "give up after half an hour".
+#
+# It is generous because the first start downloads 1.51 GiB in an init container
+# and then loads it: the load itself is about 3 s from a warm page cache, and the
+# startup probe also puts one real transcription through the engine before the
+# pod is called ready — see files/engine-health.py for why "the HTTP server
+# answers" is not an answer to "is this serving".
+#
+# `livenessSeconds` is 300 rather than the textbook minute for the reason the
+# embedding server next door learned the hard way (chart 0.1.3): a transcription
+# holds the engine's threads, `/api/ps` is served by the same event loop, and a
+# kubelet reading a busy inference server as a dead one restarts it mid-request.
+probes:
+  startupSeconds: 1800
+  readinessSeconds: 60
+  livenessSeconds: 300
+
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: [ALL]
+
+podSecurityContext: {}
+podAnnotations: {}
+podLabels: {}
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
