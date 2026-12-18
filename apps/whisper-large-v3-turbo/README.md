@@ -11,10 +11,10 @@ curl https://<your-hostname>/v1/audio/transcriptions \
 ```
 
 **This listing needs no GPU.** It is the first in the model-serving family that does not: 809 M
-parameters at int8 through CTranslate2, four CPUs, 6 GiB of RAM, and about three times faster
-than real time. That is the whole reason it exists — it was commissioned (SUP-1126) to add
-speech-to-text to a Confidential Router without taking the card away from the generation model
-sharing its cloud.
+parameters at int8 through CTranslate2, four CPUs, 6 GiB of RAM, and roughly half an hour of
+work per hour of recorded audio. That is the whole reason it exists — it was commissioned
+(SUP-1126) to add speech-to-text to a Confidential Router without taking the card away from the
+generation model sharing its cloud.
 
 ## What this model is
 
@@ -60,31 +60,82 @@ belong in the evidence beside the weights.
 | **Compute type** | `int8` (default) or `float32`. |
 | **CPU threads** | 1–4, default 4. |
 
-Both engine settings are measured rather than chosen. In a cluster, with the container limited
-to the `cpu: "4"` / `memory: 6Gi` this listing reserves, against 110 seconds of speech:
+The two engine settings are measured rather than chosen, and that measurement is the one place
+on this page where the numbers are **not** from a cloud node: a single-node kind cluster on a
+shared 8-vCPU host, container limited to the `cpu: "4"` / `memory: 6Gi` this listing reserves,
+against 110 seconds of speech.
 
-| Compute type | Threads | 110 s clip | Real-time factor | Peak memory |
-|---|---|---|---|---|
-| `int8` | 4 | 32–41 s | **0.29–0.37** | 1.75 GiB |
-| `int8` | 2 | 57–67 s | 0.52–0.61 | 1.82 GiB |
-| `float32` | 4 | 52–55 s | 0.48–0.50 | 4.00 GiB |
+| Compute type | Threads | 110 s clip (kind cluster) | Peak memory (kind cluster, cgroup) |
+|---|---|---|---|
+| `int8` | 4 | 32–41 s | 1.75 GiB |
+| `int8` | 2 | 57–67 s | 1.82 GiB |
+| `float32` | 4 | 52–55 s | 4.00 GiB |
 
-A real-time factor around 0.33 means one deployment keeps up with roughly three simultaneous
-speakers, or transcribes an hour of recorded audio in about twenty minutes. Size for throughput
-from that column rather than from a short clip: eleven seconds of audio takes about ten, because
-audio decoding, voice-activity filtering and one 30-second Whisper window are paid regardless of
-how little speech is in the file.
-
-`float32` is offered because a tenant should be able to measure the accuracy difference on their
-own audio rather than take the claim; `memory` is sized to hold it. Four threads is the maximum
-because a pool larger than the container's CPU limit does not transcribe faster — it
-context-switches, measured at 47–50 s for 8 threads on 8 CPUs against 41–44 s for 4 on 4.
-
-Full measurement conditions, and the figures for the engine's batching mode, are in
+`int8` is the default because it is the faster of the two by about 1.4x and holds less than half
+the memory. `float32` is offered because a tenant should be able to measure the accuracy
+difference on their own audio rather than take the claim; `memory` is sized to hold it. Four
+threads is the maximum because a pool larger than the container's CPU limit does not transcribe
+faster — it context-switches, measured in the same kind cluster at 47–50 s for 8 threads on
+8 CPUs against 41–44 s for 4 on 4. The figures for the engine's batching mode, also from that
+cluster, are in
 [`charts/swarm-speech-server/README.md`](../../charts/swarm-speech-server/README.md).
-**QA measures the real-time factor on the router cloud's own worker nodes in SUP-1129**; the
-numbers here are from a single-node kind cluster on a shared 8-vCPU host and move by up to about
-25% between runs.
+
+## How fast it is on a cloud node
+
+Measured end to end by QA on the cloud this listing was commissioned for (SUP-1129), at the
+defaults it ships: `int8`, 4 threads, `cpu: "4"` / `memory: 6Gi`. "Engine" is a request straight
+at the speech endpoint; through a Confidential Router every one of these samples landed within
+±1.4 s of the direct call, so the gatekeeper and the egress sidecar add nothing measurable.
+
+| Audio | Engine, direct | Real-time factor |
+|---|---|---|
+| 10 s English | 15.9 s | 1.59 |
+| 10 s Russian | 16.3 s | 1.63 |
+| 60 s English | 34.9 s | 0.58 |
+| 60 s Russian | 37.5 s | 0.62 |
+| 240 s English | 119.0 s | 0.50 |
+| 300 s English | 172.9 s | 0.58 |
+| 300 s Russian | 149.3 s | 0.50 |
+
+**It takes two numbers to describe this, not one.** Every request pays a **fixed cost of roughly
+12 seconds** before any audio is decoded — container-side decode, voice-activity filtering and
+one 30-second Whisper window are paid whatever the file holds — and then transcribes the audio
+at **0.50–0.64 of real time**. A short clip is almost entirely the fixed cost, which is why a
+ten-second voice note takes about sixteen seconds and is therefore *slower than real time*. Those
+two figures put break-even — where a request takes exactly as long as the audio it transcribes —
+at around half a minute of speech; that is arithmetic on them, not a measured row.
+
+**What that means for throughput.** Scaling the rows above, one deployment transcribes an hour of
+recorded audio in about **30–35 minutes**, provided it arrives as files a minute or longer. It
+does **not** keep up with a stream of short clips, which is exactly what a chat client sends: at
+1.6x real time for a ten-second note, one speaker dictating continuously already produces audio
+faster than one deployment transcribes it. Size from the long-file figure and expect a
+chat-shaped workload to queue.
+
+Concurrency does not rescue that. One transcription at four threads already saturates the
+container's whole CPU limit — during a five-minute decode the node holding the pod ran about
+**4.3 cores above its idle baseline**, against a 4-CPU limit — so a second simultaneous request
+shares those four cores rather than finding idle ones.
+
+**The ceiling on a single request is a deadline, not a file size.** Through a Confidential Router
+the router's timeout on the transcription route bites long before the 25 MiB body limit does:
+240 seconds of audio went through with 2.8 s to spare, and 300 seconds came back as
+`upstream_timeout` — roughly four minutes of audio on this deployment, and less on a busier node,
+against the 13 minutes of 16 kHz mono WAV that 25 MiB would allow. The number belongs to the
+router rather than to this listing, so read it from the router's documented limit for the
+transcription route; SUP-1143 settles what it should be. Called directly, with no router in
+front, there is no such deadline — the two 300-second rows above are direct calls.
+
+### Measurement conditions
+
+A 16-core worker node of the `qwen-92c2c889` swarm cloud, 2026-12-18, `int8`, 4 threads, the
+container limited to `cpu: "4"` / `memory: 6Gi`, one request at a time, English and Russian
+speech. **Figures move by up to about 25% between runs**, so every number above is the middle of
+a range rather than a constant. The CPU and memory peaks are node-level deltas, not cgroup peaks:
+a published cluster space is frozen — no exec, no port-forward — so per-container counters are
+unreadable there, and node RAM moved only about 2 points during the decode. The one
+per-container `memory.peak` on this page (1.75 GiB) is from the kind run above; a cloud figure
+for it needs a deployment left unpublished.
 
 ## What it does, and what it does not
 
@@ -118,9 +169,14 @@ the volume is wrong.
 
 So the chart's readiness is an exec script, signed into the deployment's evidence alongside the
 weights manifest: the startup probe loads the model and then puts one real transcription through
-`/v1/audio/transcriptions` before the pod is called ready. First start is about 100 seconds end
-to end on a fast link — fetch, hash, load, prove. A restart with the volume already populated is
-about 36 seconds.
+`/v1/audio/transcriptions` before the pod is called ready.
+
+On the cloud node a first start took **about 150 seconds** end to end: 29 s to pull the image,
+19 s for the init container to fetch and hash-check the 1.51 GiB of weights, then load and prove.
+A second deployment onto the same warm image cache was **ready in 46 seconds**, and neither pod
+restarted once. The first client request after Ready returned a transcript with no load pause,
+which is the claim this section exists to make. (In the kind cluster the same sequence was about
+100 seconds cold and about 36 seconds on a restart with the volume already populated.)
 
 ## Sizing
 
@@ -130,11 +186,37 @@ about 36 seconds.
 | Recommended | `cpu: 8`, `memory: 8Gi` |
 | Heaviest pod (`resources.maxPod`) | `cpu: 4`, `memory: 6Gi` — there is one pod, and this is it |
 
+**`min` is what a deployment actually gets.** The marketplace sizes a cluster space from
+`resources.min`, so deploying this listing reserved **4 CPU / 6 GiB** on `qwen-92c2c889` — not
+the 8 / 8 in the `recommended` row, and no field on the deploy form asks for it. Read
+`recommended` as the node headroom the throughput figures above assume rather than as a size
+anything here grants: one transcription holds all four of the pod's CPUs, so a node with only
+those four has nothing left for anything else while it runs. An operator who wants that headroom
+gives the cloud a larger node; the pod asks for the `min` figures either way.
+
 `memory: 6Gi` is a 50% margin over the heavier of the two compute types this listing offers
-(float32 peaked at 4.00 GiB), not over the default. `storage: 4Gi` holds the 1.51 GiB of weights
-plus the part-file being written, and the volume survives a restart so a moved pod does not pay
-the download again. The `recommended` row leaves the space room for the node to breathe; the pod
-itself asks for the `min` figures either way.
+(float32 peaked at 4.00 GiB in the kind cluster), not over the default. `storage: 4Gi` holds the
+1.51 GiB of weights plus the part-file being written, and the volume survives a restart so a
+moved pod does not pay the download again.
+
+## Evidence
+
+`evidence.exclude` names the one field that differs between two deployments of this version — the
+Ingress hostname — and the chart annotates the same field on the object that holds it.
+
+`expectedDigest` is declared as of **0.1.1**, and was measured rather than derived:
+
+```
+4a8fd5985a0272b8451da52b5eb12b965f0d968ef7c9b921eede84b1bee05c16
+```
+
+Two deployments of 0.1.0 — which renders exactly what 0.1.1 renders — were created into
+`qwen-92c2c889.swarm.superprotocol.dev` under two different hostnames, and the cloud published
+that value for both. Their pre-apply render digests matched too — the stronger statement,
+because it says the exclusion left nothing to differ rather than that two digests happened to
+collide. The same value came back a third way, from the other end of the trust chain: a
+transcription through a Confidential Router reported it as `usage.evidence_digest`, equal to what
+the operator had pinned and to what the cloud published.
 
 ## Registering it with a Confidential Router
 

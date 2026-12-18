@@ -10,6 +10,11 @@
 # seeded at a version keeps what it published, so a definition edited in place is
 # a change nobody receives (SUP-108) — which needs the history this checkout would
 # otherwise skip, hence fetch-depth: 0 and the baseline below.
+#
+# The same baseline answers a second question about that history: a declared
+# `evidence.expectedDigest` was measured on the version BEFORE this one, so a
+# definition that carries it over a changed render publishes a number no deployment
+# of it produces (SUP-996, SUP-1144).
 name: App definitions
 
 on:
