@@ -27,6 +27,12 @@
 #                can serve, says in the evidence block that the number was
 #                measured GATED, because an ungated one is a number no gated
 #                deployment can produce (SUP-900).
+#   digest_render.py  a definition that keeps (or newly declares) an
+#                `evidence.expectedDigest` renders exactly what the baseline
+#                rendered. The number is measured on a predecessor, so a chart
+#                bump, an image re-pin or a moved parameter default underneath it
+#                publishes a digest no deployment of that version produces
+#                (SUP-996, SUP-1144). Compares against BASE_REF, or origin/main.
 #
 # Only apps/ is covered. datasets/ and interfaces/ have schemas of their own and
 # no check yet; adding them is the same shape of work.
@@ -216,6 +222,29 @@ if output=$(python3 "$here/gated_digest.py"); then
 else
   printf '%s\n' "$output"
   fail "apps/tests/gated_digest.py"
+fi
+
+# A declared digest is a measurement of a render, and the render it measured is the
+# BASELINE's — nothing can measure a version that has never been deployed. So a
+# definition that carries a digest over a chart bump, an image re-pin or a moved
+# parameter default is publishing a number no deployment of it can produce, and the
+# gate it was meant to pass refuses every one of them. Neither the schema (the digest
+# is well-formed), nor versions.py (the version did move), nor the render tests (the
+# render is correct) can see it — only the pair of revisions can.
+note "the kept-digest rule itself"
+if output=$(python3 "$here/digest_render.py" --self-test); then
+  printf '%s\n' "$output"
+else
+  printf '%s\n' "$output"
+  fail "apps/tests/digest_render.py --self-test"
+fi
+
+note "a kept digest means an unchanged render"
+if output=$(python3 "$here/digest_render.py"); then
+  printf '%s\n' "$output"
+else
+  printf '%s\n' "$output"
+  fail "apps/tests/digest_render.py"
 fi
 
 note "Result"

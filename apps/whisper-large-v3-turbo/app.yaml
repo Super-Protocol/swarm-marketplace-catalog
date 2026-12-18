@@ -7,10 +7,11 @@ metadata:
   description: >-
     OpenAI's Whisper large-v3-turbo served on an authenticated, OpenAI-compatible speech-to-text
     endpoint — `POST /v1/audio/transcriptions` — whose deployment publishes signed evidence of the
-    weights. CPU only, with no GPU anywhere in it: int8 through CTranslate2 transcribes about three
-    times faster than real time on four cores. Ninety-nine languages, synchronous transcription,
-    no streaming.
-  version: "0.1.0"
+    weights. CPU only, with no GPU anywhere in it: on four cores at int8, measured on a cloud
+    node, a minute or more of audio transcribes in about half its own length — and every request
+    pays a fixed twelve seconds before that, so a ten-second voice note takes about sixteen.
+    Ninety-nine languages, synchronous transcription, no streaming.
+  version: "0.1.1"
   category: ai-inference
   sourceRepo: https://huggingface.co/openai/whisper-large-v3-turbo
   license: MIT
@@ -47,8 +48,9 @@ ui:
         Every field below is answered. The key is generated and shown with the deployment's
         outputs, and the two engine settings are the measured defaults for the four CPUs this
         listing reserves. Open this to bring your own key, to trade accuracy headroom for
-        speed, or to leave the node some cores — but note that this model is close enough to
-        real time that lowering the thread count is how a deployment stops keeping up.
+        speed, or to leave the node some cores — but note that at four threads this model is
+        only about twice as fast as real time on long audio — and slower than real time on a short clip —
+        so lowering the thread count is how a deployment falls further behind.
       fields:
         - parameterId: apiKey
           widget: password
@@ -87,21 +89,22 @@ parameters:
     title: Compute type
     description: >-
       The arithmetic the model runs at, which on a CTranslate2 checkpoint is chosen when the
-      model is loaded rather than baked into the weights. `int8` is the default and the only
-      one that keeps this model comfortably ahead of real time on four cores: measured in a
-      cluster on 110 seconds of speech, int8 answered in 32-41 s and float32 in 52-55 s, with
-      the resident set going from 1.8 GiB to 4.0 GiB. Whisper large-v3-turbo is trained for
-      int8 inference and the accuracy difference is small; float32 is here for a tenant who
-      wants to measure that for their own audio rather than take the claim.
+      model is loaded rather than baked into the weights. `int8` is the default and the faster
+      of the two: measured in a kind cluster on 110 seconds of speech, int8 answered in 32-41 s
+      and float32 in 52-55 s — about 1.4x slower — with the resident set going from 1.8 GiB to
+      4.0 GiB. Whisper large-v3-turbo is trained for int8 inference and the accuracy difference
+      is small; float32 is here for a tenant who wants to measure that for their own audio
+      rather than take the claim. Only `int8` has been measured on a cloud node, which is where
+      every figure in the listing's README comes from.
     default: int8
     options:
       source:
         type: static
         values:
           - value: int8
-            label: "int8 — about 3x faster than real time"
+            label: "int8 — the default, and the faster of the two"
           - value: float32
-            label: "float32 — about 2x, and 4 GiB resident"
+            label: "float32 — about 1.4x slower, and 4 GiB resident"
 
   - id: cpuThreads
     type: integer
@@ -109,9 +112,11 @@ parameters:
     description: >-
       How many threads one transcription may use, out of the four CPUs this deployment
       reserves. Four is the default and the maximum: a pool larger than the container's own
-      CPU limit does not transcribe faster, it context-switches. Lowering it leaves the node
-      room for something else and costs throughput roughly in proportion — two threads took
-      57-67 s on the same 110-second clip, against 32-41 s on four.
+      CPU limit does not transcribe faster, it context-switches. One transcription at four
+      threads already saturates this deployment's whole 4-CPU limit on a cloud node, so
+      lowering this leaves the node room for something else and costs throughput roughly in
+      proportion — in a kind cluster, two threads took 57-67 s on a 110-second clip against
+      32-41 s on four.
     default: 4
     validation:
       min: 1
@@ -132,6 +137,14 @@ resources:
     cpu: "4"
     memory: "6Gi"
     storage: "4Gi"
+  #
+  # `min` is also what a deployment of this listing actually gets: the marketplace
+  # sizes the cluster space from it, so deploying this reserved 4 CPU / 6 GiB on
+  # `qwen-92c2c889` and nothing larger (witnessed, SUP-1129). `recommended` is not
+  # a quota anything here grants and no field on the deploy form asks for it — it
+  # is the node headroom the README's throughput figures assume, because one
+  # transcription holds all four of the pod's CPUs and a node with only those four
+  # has nothing left over.
   recommended:
     cpu: "8"
     memory: "8Gi"
@@ -285,6 +298,36 @@ outputs:
     value: "Copy the connection link above into the router's admin section, \"Add external model\". The router fetches this deployment's evidence, checks its measurement against its own trust list, pins the TLS certificate the evidence names, and only then proxies a request — so what it serves is attested, not asserted."
 
 evidence:
+  # ---------------------------------------------------------------------------
+  # Measured, not derived. Two deployments of 0.1.0 — which renders exactly what
+  # this version renders — published the same digest.
+  #
+  # Both were created on 2026-12-18 into the cloud
+  # `qwen-92c2c889.swarm.superprotocol.dev` during the end-to-end run (SUP-1129),
+  # under two different hostnames — `whisper.conf-apps.superprotocol.dev` and
+  # `whisper-probe.conf-apps.superprotocol.dev` — and the cloud published the same
+  # value for both. Their pre-apply render digests matched too, which is the
+  # stronger of the two statements: it says the exclusion below is doing its job
+  # and there was nothing left to differ, rather than that two digests happened to
+  # collide. The probe deployment was deleted afterwards.
+  #
+  # The same number was then witnessed a third time from the other end. A
+  # transcription through a Confidential Router returned
+  # `usage.evidence_digest = sha256/So_VmFoCcrhFHaUrXrErll8Nlo73ybkh7t6Esb7gXBY`,
+  # which is this value base64url-encoded — so what the gatekeeper saw, what the
+  # operator pinned and what the cloud published are one digest, byte for byte.
+  #
+  # Declared on 0.1.1 rather than on 0.1.0 because 0.1.0 is what was measured and
+  # a digest cannot be declared before there is a deployment to read it from.
+  # Adding this field changes nothing that is rendered — same chart 0.1.0, same
+  # image digest, same values — so the digest measured on 0.1.0 is the digest
+  # 0.1.1 produces.
+  #
+  # What it costs to keep true: any change to the chart, to the pinned image or to
+  # what the values render re-measures this, and that is two deployments. It is the
+  # reason the field is not added speculatively.
+  expectedDigest: "4a8fd5985a0272b8451da52b5eb12b965f0d968ef7c9b921eede84b1bee05c16"
+  # ---------------------------------------------------------------------------
   # The hostname is the one field that differs between two deployments of this
   # listing, and excluding it is what makes the digest a property of the version
   # rather than of the deployment. Declared here as well as in the chart's own
