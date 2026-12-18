@@ -1,0 +1,299 @@
+apiVersion: swarm.cloud/v1alpha1
+kind: AppDefinition
+
+metadata:
+  name: whisper-large-v3-turbo
+  title: Whisper large-v3-turbo (CPU)
+  description: >-
+    OpenAI's Whisper large-v3-turbo served on an authenticated, OpenAI-compatible speech-to-text
+    endpoint — `POST /v1/audio/transcriptions` — whose deployment publishes signed evidence of the
+    weights. CPU only, with no GPU anywhere in it: int8 through CTranslate2 transcribes about three
+    times faster than real time on four cores. Ninety-nine languages, synchronous transcription,
+    no streaming.
+  version: "0.1.0"
+  category: ai-inference
+  sourceRepo: https://huggingface.co/openai/whisper-large-v3-turbo
+  license: MIT
+  tags:
+    - ai
+    - speech-to-text
+    - transcription
+    - whisper
+    - inference
+    - openai-compatible
+    - cpu
+    - int8
+    - multilingual
+    - attestation
+
+ui:
+  sections:
+    # The same shape as the model-serving listings next door: one field above
+    # Advanced, and it arrives filled in. The difference is that nothing in
+    # Advanced is about a card — there is no card.
+    - id: access
+      title: Access
+      description: >-
+        Where the OpenAI-compatible API is served. This is the name that ends up in somebody
+        else's configuration: a client's `base_url`, or the Confidential Router's
+        "Add external model" field.
+      fields:
+        - parameterId: apiHostname
+          widget: hostname
+
+    - id: advanced
+      title: Advanced
+      description: >-
+        Every field below is answered. The key is generated and shown with the deployment's
+        outputs, and the two engine settings are the measured defaults for the four CPUs this
+        listing reserves. Open this to bring your own key, to trade accuracy headroom for
+        speed, or to leave the node some cores — but note that this model is close enough to
+        real time that lowering the thread count is how a deployment stops keeping up.
+      fields:
+        - parameterId: apiKey
+          widget: password
+        - parameterId: computeType
+          widget: select
+        - parameterId: cpuThreads
+          widget: number
+
+parameters:
+  - id: apiHostname
+    type: string
+    title: API hostname
+    description: >-
+      Where `/v1` is served. Take the one offered and the DNS is written for you; bring your own
+      and point it at this cloud's gateway before publishing the deployment.
+    required: true
+    validation:
+      pattern: "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"
+
+  - id: apiKey
+    type: string
+    title: API key
+    description: >-
+      Demanded on every request as `Authorization: Bearer …`. Generated if left blank and
+      shown below once this is deployed, together with a connection link that carries it.
+      Letters and digits only — the key travels inside a URL fragment, and punctuation there
+      would split the link on its own separators.
+    sensitive: true
+    generated: true
+    validation:
+      minLength: 32
+      pattern: "^[A-Za-z0-9]+$"
+
+  - id: computeType
+    type: string
+    title: Compute type
+    description: >-
+      The arithmetic the model runs at, which on a CTranslate2 checkpoint is chosen when the
+      model is loaded rather than baked into the weights. `int8` is the default and the only
+      one that keeps this model comfortably ahead of real time on four cores: measured in a
+      cluster on 110 seconds of speech, int8 answered in 32-41 s and float32 in 52-55 s, with
+      the resident set going from 1.8 GiB to 4.0 GiB. Whisper large-v3-turbo is trained for
+      int8 inference and the accuracy difference is small; float32 is here for a tenant who
+      wants to measure that for their own audio rather than take the claim.
+    default: int8
+    options:
+      source:
+        type: static
+        values:
+          - value: int8
+            label: "int8 — about 3x faster than real time"
+          - value: float32
+            label: "float32 — about 2x, and 4 GiB resident"
+
+  - id: cpuThreads
+    type: integer
+    title: CPU threads
+    description: >-
+      How many threads one transcription may use, out of the four CPUs this deployment
+      reserves. Four is the default and the maximum: a pool larger than the container's own
+      CPU limit does not transcribe faster, it context-switches. Lowering it leaves the node
+      room for something else and costs throughput roughly in proportion — two threads took
+      57-67 s on the same 110-second clip, against 32-41 s on four.
+    default: 4
+    validation:
+      min: 1
+      max: 4
+
+resources:
+  # The cluster space quota, not a hint: it becomes the namespace's quota, and
+  # under-declared it evicts the heaviest pod and reads as "the app is broken".
+  #
+  # `min` is what the one pod actually asks for, measured rather than estimated.
+  # In a cluster, at the int8 default, the container's cgroup peaked at 1.75 GiB
+  # and at the float32 option at 4.00 GiB — so 6Gi is a 50% margin over the
+  # heavier of the two settings this listing offers, not over the default.
+  #
+  # `storage` is the weights volume, which holds 1.51 GiB plus the `.part` file
+  # of whichever file is being written.
+  min:
+    cpu: "4"
+    memory: "6Gi"
+    storage: "4Gi"
+  recommended:
+    cpu: "8"
+    memory: "8Gi"
+    storage: "4Gi"
+  # One pod, and it is the whole application — declared anyway, because the
+  # marketplace schedules against this number and a reader should not have to
+  # infer that `min` and the heaviest pod are the same thing here.
+  maxPod:
+    cpu: "4"
+    memory: "6Gi"
+
+components:
+  - name: engine
+    source:
+      type: helm
+      repoUrl: https://super-protocol.github.io/swarm-marketplace-catalog/charts
+      chart: swarm-speech-server
+      version: "0.1.0"
+    # The engine image, and the only image this deployment runs — it serves the
+    # model and, as an init container, fetches and hash-checks the weights. An
+    # unpinned reference would make the evidence digest uncomputable
+    # (specification 2.7).
+    #
+    # speaches 0.8.3, the `-cpu` build, by its multi-architecture index digest.
+    # It is the OpenAI-compatible server in front of faster-whisper:
+    # `/v1/audio/transcriptions`, `/v1/models`, and an API key on every route it
+    # has. vLLM — which every other model listing here uses — is not a candidate
+    # at all: its Whisper path is CUDA-only.
+    images:
+      - name: ghcr.io/speaches-ai/speaches
+        digest: sha256:21e3df06d842fb7802ab470dd77c25f0e8c0d22950e8d8c6ae886e851af53ef8
+    deployment:
+      values:
+        base:
+          hostname: "{{ params.apiHostname }}"
+          apiKey: "{{ params.apiKey }}"
+          persistence:
+            size: 4Gi
+          resources:
+            cpu: "4"
+            memory: 6Gi
+          model:
+            # The user-visible id, which is what a client asks for and what the
+            # Confidential Router registers. It is also the directory the
+            # verified weights are mounted at, twice — the chart's `model.id`
+            # comment is where that story is told, and it is the reason
+            # `GET /v1/models` answers `whisper-large-v3-turbo` rather than the
+            # conversion repository's own four-word name.
+            id: whisper-large-v3-turbo
+            computeType: "{{ params.computeType }}"
+            cpuThreads: "{{ params.cpuThreads }}"
+
+            # ---------------------------------------------------------------
+            # The weights, pinned file by file.
+            #
+            # This block is rendered into a ConfigMap, so it is part of what the
+            # cloud digests and signs: the bytes this deployment serves are
+            # named, by sha256, inside its published evidence. An init container
+            # downloads each file, hashes it while writing, and refuses to let
+            # the engine start on any mismatch.
+            #
+            # What these bytes are: OpenAI's `whisper-large-v3-turbo`
+            # (809M parameters, MIT) converted to the CTranslate2 format
+            # faster-whisper runs, by `deepdml`, with
+            # `ct2-transformers-converter --quantization float16`. There is no
+            # official CTranslate2 build of this checkpoint; this conversion is
+            # the one the faster-whisper ecosystem uses, and it is pinned here to
+            # one commit with a sha256 for every file, so what the deployment
+            # serves is exactly the 1.51 GiB a reader of this listing can hash
+            # for themselves.
+            #
+            # `README.md` is in the manifest and that is deliberate. The engine
+            # decides which of the repositories on its volume is a servable
+            # speech model by reading `library_name: ctranslate2` out of the
+            # model card, so the card is a file this deployment cannot start
+            # without — and therefore a file whose bytes belong in the evidence.
+            #
+            # Regenerate with:
+            #   scripts/model-weights-manifest.py --format ctranslate2 \
+            #     deepdml/faster-whisper-large-v3-turbo-ct2
+            # ---------------------------------------------------------------
+            weights:
+              repo: deepdml/faster-whisper-large-v3-turbo-ct2
+              revision: 4df90f75321148c3a29a9e2351b7ddf8f5b115a8
+              totalBytes: 1621668437
+              files:
+                - path: README.md
+                  size: 2454
+                  sha256: 0b54ba6aa7769ae8d03964d51c3b045d313a92741e248d03c2c258146745249c
+                - path: config.json
+                  size: 2263
+                  sha256: b0253ea6c0d3bea6b1e19e91a02acfd3b53f4467362efcb5a3e6b16c9b3a9b7e
+                - path: model.bin
+                  size: 1617884929
+                  sha256: e76620f83d5f5b69efd3d87e3dc180c1bd21df9fbebacfd4335e5e1efcc018da
+                - path: preprocessor_config.json
+                  size: 340
+                  sha256: 7ccc62c6f2765af1f3b46c00c9b5894426835a05021c8b9c01eecb6dfb542711
+                - path: tokenizer.json
+                  size: 2710337
+                  sha256: 297b13372ac43916285644fb9687add3cc62ee2a1adb60da3dc25cc94c1871fd
+                - path: vocabulary.json
+                  size: 1068114
+                  sha256: c69260f2ab26d659b7c398f9a2b2b48ed0df16c3b47d7326782fd9cba71690c1
+
+outputs:
+  - id: baseUrl
+    title: OpenAI base URL
+    type: url
+    value: "https://{{ params.apiHostname }}/v1"
+
+  - id: modelId
+    title: Model
+    type: string
+    value: "whisper-large-v3-turbo"
+
+  - id: connectionLink
+    title: Connection link
+    # `secret`, because this is a credential with a URL wrapped around it. The
+    # key is in the fragment and not the query on purpose: a fragment is never
+    # sent to a server, so it is not in an access log, a proxy log or a Referer
+    # header. Format: docs/model-connection-link.md.
+    type: secret
+    value: "https://{{ params.apiHostname }}/v1#key={{ params.apiKey }}&model=whisper-large-v3-turbo"
+
+  - id: apiKey
+    title: API key
+    type: secret
+    value: "{{ params.apiKey }}"
+
+  - id: transcribe
+    title: Transcribe a file
+    type: string
+    value: >-
+      `curl -F file=@sample.wav -F model=whisper-large-v3-turbo https://{{ params.apiHostname }}/v1/audio/transcriptions -H 'Authorization: Bearer <the key>'`. `response_format` takes `json` (the default), `verbose_json` for per-segment timestamps, or `text`; `language` is detected when it is not given. The same call without a usable key is refused with 403 — that status is the engine's own, and nothing in front of it rewrites it.
+
+  - id: scope
+    title: What this does not do
+    type: string
+    value: >-
+      Synchronous transcription only. There is no streaming, no `/v1/audio/translations` (Whisper's translate-to-English task), and no text-to-speech — the engine's image carries all three and this deployment publishes none of them.
+
+  - id: evidenceBundle
+    title: Published evidence
+    type: url
+    value: "https://{{ params.apiHostname }}/.well-known/swarm-evidence"
+
+  - id: registerWithRouter
+    title: Register this with a Confidential Router
+    type: string
+    value: "Copy the connection link above into the router's admin section, \"Add external model\". The router fetches this deployment's evidence, checks its measurement against its own trust list, pins the TLS certificate the evidence names, and only then proxies a request — so what it serves is attested, not asserted."
+
+evidence:
+  # The hostname is the one field that differs between two deployments of this
+  # listing, and excluding it is what makes the digest a property of the version
+  # rather than of the deployment. Declared here as well as in the chart's own
+  # annotation, because the listing page shows only what the definition declares
+  # — a digest displayed beside "no exclusions" answers the only question that
+  # matters about it wrongly.
+  exclude:
+    - match:
+        kind: Ingress
+        name: swarm-speech-server
+      fields:
+        - /spec/rules/0/host

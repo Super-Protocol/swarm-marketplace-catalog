@@ -1,0 +1,169 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "title": "swarm-speech-server values",
+  "description": "Shape and type validation only. Helm checks this before a single template runs, so a value of the wrong TYPE is refused with a path instead of with a template error about `int64 of <nil>`. Everything that needs an argument rather than a type — why a float16 compute type is refused on a CPU, why the thread count is bounded by the container's own CPU limit, why the weights manifest has to name README.md — is in `swarm-speech-server.validate` in templates/_helpers.tpl, where the message can be a sentence.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["image", "engine", "model", "ingress", "service", "persistence", "resources", "fetcher", "cache", "probes"],
+  "properties": {
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["registry", "repository", "pullPolicy"],
+      "properties": {
+        "registry": { "type": "string", "minLength": 1 },
+        "repository": { "type": "string", "minLength": 1 },
+        "digest": { "type": "string", "pattern": "^(sha256:[0-9a-f]{64})?$" },
+        "tag": { "type": "string" },
+        "pullPolicy": { "type": "string", "enum": ["Always", "IfNotPresent", "Never"] }
+      }
+    },
+    "imagePullSecrets": { "type": "array", "items": { "type": "object" } },
+    "nameOverride": { "type": "string" },
+    "fullnameOverride": { "type": "string" },
+    "engine": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["workingDir", "cacheDir"],
+      "properties": {
+        "workingDir": { "type": "string", "pattern": "^/.+" },
+        "cacheDir": { "type": "string", "pattern": "^/[^/]+/[^/]+$" }
+      }
+    },
+    "model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "weights", "computeType", "cpuThreads", "batched"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "computeType": { "type": "string" },
+        "cpuThreads": {
+          "description": "Integer, or the decimal string a marketplace expression substitutes for one — `{{ params.cpuThreads }}` reaches a chart as text, and a schema that refused that would refuse every real deployment while every local render passed. The bound against the container's own CPU limit is in `swarm-speech-server.validate`.",
+          "anyOf": [
+            { "type": "integer", "minimum": 1 },
+            { "type": "string", "pattern": "^[1-9][0-9]*$" }
+          ]
+        },
+        "batched": { "type": "boolean" },
+        "weights": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["repo", "revision", "totalBytes", "files", "endpoint"],
+          "properties": {
+            "repo": { "type": "string" },
+            "revision": { "type": "string" },
+            "totalBytes": { "anyOf": [{ "type": "integer", "minimum": 0 }, { "type": "string", "pattern": "^[0-9]+$" }] },
+            "endpoint": { "type": "string", "pattern": "^https?://" },
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["path", "size", "sha256"],
+                "properties": {
+                  "path": { "type": "string", "minLength": 1 },
+                  "size": { "anyOf": [{ "type": "integer", "minimum": 1 }, { "type": "string", "pattern": "^[1-9][0-9]*$" }] },
+                  "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apiKey": { "type": "string" },
+    "existingSecret": { "type": "string" },
+    "existingSecretKey": { "type": "string" },
+    "hostname": { "type": "string" },
+    "ingress": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "className", "pathType", "paths"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "className": { "type": "string", "minLength": 1 },
+        "pathType": { "type": "string", "enum": ["Prefix", "Exact", "ImplementationSpecific"] },
+        "paths": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^/" } },
+        "annotations": { "type": "object" },
+        "tls": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enabled"],
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "secretName": { "type": "string" }
+          }
+        }
+      }
+    },
+    "service": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "port", "targetPort"],
+      "properties": {
+        "type": { "type": "string", "enum": ["ClusterIP", "NodePort", "LoadBalancer"] },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "targetPort": { "type": "integer", "minimum": 1, "maximum": 65535 }
+      }
+    },
+    "persistence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "accessMode"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "size": { "type": "string" },
+        "storageClass": { "type": "string" },
+        "accessMode": { "type": "string", "enum": ["ReadWriteOnce", "ReadWriteMany", "ReadWriteOncePod"] }
+      }
+    },
+    "resources": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cpu", "memory"],
+      "properties": {
+        "cpu": { "type": ["string", "integer"] },
+        "memory": { "type": "string", "minLength": 1 }
+      }
+    },
+    "fetcher": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["resources"],
+      "properties": {
+        "resources": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["cpu", "memory"],
+          "properties": {
+            "cpu": { "type": ["string", "integer"] },
+            "memory": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
+    "cache": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["size"],
+      "properties": { "size": { "type": "string", "minLength": 1 } }
+    },
+    "probes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["startupSeconds", "readinessSeconds", "livenessSeconds"],
+      "properties": {
+        "startupSeconds": { "type": "integer", "minimum": 15 },
+        "readinessSeconds": { "type": "integer", "minimum": 10 },
+        "livenessSeconds": { "type": "integer", "minimum": 30 }
+      }
+    },
+    "securityContext": { "type": "object" },
+    "podSecurityContext": { "type": "object" },
+    "podAnnotations": { "type": "object" },
+    "podLabels": { "type": "object" },
+    "nodeSelector": { "type": "object" },
+    "tolerations": { "type": "array" },
+    "affinity": { "type": "object" }
+  }
+}

@@ -1,0 +1,271 @@
+{{- $name := include "swarm-speech-server.fullname" . -}}
+{{- $mount := include "swarm-speech-server.volumeMount" . -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "swarm-speech-server.labels" . | nindent 4 }}
+spec:
+  # One. The weights volume is ReadWriteOnce, and a second replica on CPU would
+  # want a second node's worth of cores rather than sharing this one's.
+  replicas: 1
+  strategy:
+    # A rolling update would leave the new pod Pending on a ReadWriteOnce volume
+    # the old pod still holds.
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "swarm-speech-server.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        checksum/weights: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "swarm-speech-server.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      initContainers:
+        # ---------------------------------------------------------------------
+        # Downloads the weights and refuses to hand over anything the manifest did
+        # not name, by sha256. Idempotent: a restarted pod whose volume already
+        # carries this repository at this revision reads its own `.weights-ready`
+        # stamp and returns, so a restart is seconds rather than another 1.51 GiB.
+        #
+        # It runs the engine image rather than a Python base, because the script
+        # is stdlib-only and a second image would be a second digest to keep true
+        # and a second registry to trust.
+        #
+        # It writes into the Hugging Face hub cache layout — see `model.id` in
+        # values.yaml for why the layout, and not merely the bytes, is what makes
+        # `GET /v1/models` answer `whisper-large-v3-turbo`.
+        # ---------------------------------------------------------------------
+        - name: fetch-weights
+          image: {{ include "swarm-speech-server.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - python3
+            - /opt/speech/fetch-weights.py
+          env:
+            - name: WEIGHTS_MANIFEST
+              value: /opt/speech/manifest.json
+            - name: WEIGHTS_DIR
+              value: {{ include "swarm-speech-server.weightsDir" . | quote }}
+            - name: WEIGHTS_REPO
+              value: {{ .Values.model.weights.repo | quote }}
+            - name: HF_ENDPOINT
+              value: {{ .Values.model.weights.endpoint | quote }}
+          {{- with .Values.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: weights
+              mountPath: {{ $mount }}
+            - name: engine-files
+              mountPath: /opt/speech
+              readOnly: true
+          resources:
+            requests:
+              cpu: {{ .Values.fetcher.resources.cpu | quote }}
+              memory: {{ .Values.fetcher.resources.memory | quote }}
+            limits:
+              cpu: {{ .Values.fetcher.resources.cpu | quote }}
+              memory: {{ .Values.fetcher.resources.memory | quote }}
+      containers:
+        - name: speaches
+          image: {{ include "swarm-speech-server.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            # The key the engine demands on every route, by reference. Its own
+            # equivalent would be a command-line argument or a plain env value,
+            # both of which are rendered into the manifests and published in the
+            # evidence snapshot in clear (marketplace trap 4).
+            - name: API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "swarm-speech-server.secretName" . }}
+                  key: {{ include "swarm-speech-server.secretKey" . }}
+            # Where the engine finds the verified weights, and the id it serves
+            # them under. Both are read back by the health script.
+            - name: HF_HUB_CACHE
+              value: {{ .Values.engine.cacheDir | quote }}
+            - name: SPEECH_MODEL_ID
+              value: {{ .Values.model.id | quote }}
+            - name: SPEECH_BASE_URL
+              value: {{ printf "http://127.0.0.1:%v" .Values.service.targetPort | quote }}
+            # The init container decided what this deployment may serve. Offline
+            # mode is what stops the engine quietly fetching a file the manifest
+            # never named when something is missing or renamed — including the
+            # `POST /v1/models/{id}` route the image offers for downloading one.
+            - name: HF_HUB_OFFLINE
+              value: "1"
+            - name: TRANSFORMERS_OFFLINE
+              value: "1"
+            # CPU, stated rather than left to `auto`. The CPU image has no CUDA
+            # runtime, so `auto` resolves to the same thing — but a deployment
+            # whose device is an inference, not a decision, is one that silently
+            # changes behaviour the day somebody pins the `-cuda` tag.
+            - name: WHISPER__INFERENCE_DEVICE
+              value: cpu
+            - name: WHISPER__COMPUTE_TYPE
+              value: {{ .Values.model.computeType | quote }}
+            - name: WHISPER__CPU_THREADS
+              value: {{ .Values.model.cpuThreads | quote }}
+            # Never unload. The default is 300 seconds of idleness, after which
+            # the next caller pays the load again — and the readiness probe below
+            # would report the endpoint as not serving, correctly, while nothing
+            # at all was wrong with it.
+            - name: WHISPER__TTL
+              value: "-1"
+            - name: WHISPER__USE_BATCHED_MODE
+              value: {{ .Values.model.batched | quote }}
+            # Everything the pod writes that is not the weights. The weights
+            # volume is the thing whose contents are verified and pruned, and the
+            # image's default cache paths are under a home directory this pod
+            # should not be writing to.
+            - name: HOME
+              value: /cache
+            - name: HF_HOME
+              value: /cache/huggingface
+            - name: XDG_CACHE_HOME
+              value: /cache/xdg
+            # The Gradio web interface the image mounts at `/` by default. Off:
+            # it is a second HTTP surface with its own dependencies on a
+            # deployment whose entire contract is two JSON routes.
+            - name: ENABLE_UI
+              value: "False"
+            - name: UVICORN_HOST
+              value: 0.0.0.0
+            - name: UVICORN_PORT
+              value: {{ .Values.service.targetPort | quote }}
+            - name: LOG_LEVEL
+              value: info
+            # Threads the engine's dependencies would otherwise size from the
+            # HOST's core count rather than from this cgroup — the same
+            # oversubscription `text-embeddings-server` and `swarm-doc-ingest`
+            # pin for (SUP-882). CTranslate2 itself is pinned by
+            # `WHISPER__CPU_THREADS` above; this covers what sits beside it.
+            - name: OMP_NUM_THREADS
+              value: {{ .Values.model.cpuThreads | quote }}
+            # Telemetry off: this endpoint transcribes speech inside an enclave
+            # and should not be reporting anything about itself to a third party.
+            - name: DO_NOT_TRACK
+              value: "1"
+            - name: HF_HUB_DISABLE_TELEMETRY
+              value: "1"
+            - name: GRADIO_ANALYTICS_ENABLED
+              value: "False"
+          {{- with .Values.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.service.targetPort }}
+              protocol: TCP
+          # ------------------------------------------------------------------
+          # Ready means the model is loaded and a transcription came back — not
+          # that uvicorn bound the port. `files/engine-health.py` says why an
+          # `httpGet` probe cannot answer either half of that here: with a key
+          # set this engine guards `/health` too, so an HTTP probe would need
+          # the key written into this pod spec in clear, and `/health` answers
+          # 200 seconds before any model is resident anyway.
+          #
+          # The startup probe is the one that loads the model, through the
+          # engine's own `POST /api/ps/<model>`, and then puts one real request
+          # through `/v1/audio/transcriptions`. Until it passes the kubelet runs
+          # neither of the two below, so the readiness and liveness probes only
+          # ever ask the cheap question: is it still resident.
+          # ------------------------------------------------------------------
+          startupProbe:
+            exec:
+              command: [python3, /opt/speech/engine-health.py, --load]
+            periodSeconds: 15
+            # The load plus one transcription, on a cold page cache and a
+            # contended node. Short of this the kubelet kills a probe that was
+            # going to succeed, and the pod restarts into the same wait.
+            timeoutSeconds: 120
+            failureThreshold: {{ div (int .Values.probes.startupSeconds) 15 }}
+          readinessProbe:
+            exec:
+              command: [python3, /opt/speech/engine-health.py]
+            periodSeconds: 10
+            timeoutSeconds: 10
+            failureThreshold: {{ max 1 (div (int .Values.probes.readinessSeconds) 10) }}
+          livenessProbe:
+            exec:
+              command: [python3, /opt/speech/engine-health.py]
+            periodSeconds: 30
+            # A transcription holds the engine's threads and `/api/ps` is served
+            # by the same event loop, so a busy server answers slowly. The
+            # embedding server beside this one was killed mid-batch for exactly
+            # that, three times in a row, before its timeouts were widened.
+            timeoutSeconds: 15
+            failureThreshold: {{ max 1 (div (int .Values.probes.livenessSeconds) 30) }}
+          volumeMounts:
+            # The hub cache, which is how the engine answers "which models do I
+            # serve" at all.
+            - name: weights
+              mountPath: {{ $mount }}
+              readOnly: true
+            # The same bytes, a second time, at the name the engine resolves a
+            # one-word model id to. values.yaml `model.id` has the whole story;
+            # the short version is that faster-whisper takes a directory of that
+            # name over a hub lookup, and a hub id with no `/` in it is refused.
+            - name: weights
+              mountPath: {{ include "swarm-speech-server.modelDir" . }}
+              subPath: {{ include "swarm-speech-server.snapshotSubPath" . }}
+              readOnly: true
+            - name: engine-files
+              mountPath: /opt/speech
+              readOnly: true
+            - name: cache
+              mountPath: /cache
+          resources:
+            requests:
+              cpu: {{ .Values.resources.cpu | quote }}
+              memory: {{ .Values.resources.memory | quote }}
+            limits:
+              cpu: {{ .Values.resources.cpu | quote }}
+              memory: {{ .Values.resources.memory | quote }}
+      volumes:
+        - name: weights
+          {{- if .Values.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ $name }}-weights
+          {{- else }}
+          emptyDir:
+            sizeLimit: {{ include "swarm-speech-server.persistenceSize" . }}
+          {{- end }}
+        - name: engine-files
+          configMap:
+            name: {{ $name }}-weights
+        - name: cache
+          emptyDir:
+            sizeLimit: {{ .Values.cache.size }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

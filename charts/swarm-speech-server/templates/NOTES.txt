@@ -1,0 +1,30 @@
+{{ .Chart.Name }} {{ .Chart.Version }} — speaches {{ .Chart.AppVersion }} over faster-whisper, on CPU
+
+  Model      {{ .Values.model.id }}
+  Weights    {{ .Values.model.weights.repo }}@{{ substr 0 12 .Values.model.weights.revision }}
+             {{ len .Values.model.weights.files }} files, {{ include "swarm-speech-server.humanBytes" (dict "n" .Values.model.weights.totalBytes) }}, each verified by sha256 before the engine starts
+  Runs at    {{ .Values.model.computeType }} on {{ .Values.model.cpuThreads }} thread{{ if ne (int .Values.model.cpuThreads) 1 }}s{{ end }} of {{ .Values.resources.cpu }} CPU{{ if .Values.model.batched }}, batched{{ end }}
+  Inside     http://{{ include "swarm-speech-server.fullname" . }}.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.service.port }}/v1
+{{- if .Values.ingress.enabled }}
+  Published  https://{{ .Values.hostname }}/v1/audio/transcriptions
+             https://{{ .Values.hostname }}/v1/models
+  Evidence   https://{{ .Values.hostname }}/.well-known/swarm-evidence
+{{- end }}
+
+    curl -sS {{ if .Values.ingress.enabled }}https://{{ .Values.hostname }}{{ else }}http://{{ include "swarm-speech-server.fullname" . }}:{{ .Values.service.port }}{{ end }}/v1/audio/transcriptions \
+      -H 'Authorization: Bearer <the key>' \
+      -F file=@sample.wav -F model={{ .Values.model.id }}
+
+Every route needs `Authorization: Bearer <the key>` — this engine guards all of
+them, `/health` included, which is why the probes run a script that reads the key
+from the Secret instead of an HTTP GET. A request without a usable key is refused
+with 403, not 401: that status is the engine's own and nothing in front of it
+rewrites a status code.
+
+Synchronous transcription only. `/v1/audio/translations`, text-to-speech, the
+chat proxy and the WebSocket realtime API are all in the image and none of them
+is published.
+
+The first start downloads {{ include "swarm-speech-server.humanBytes" (dict "n" .Values.model.weights.totalBytes) }} and hashes it. The pod is not ready until the
+model is resident AND one real transcription has come back through it, so a
+hostname that answers is a hostname that serves.

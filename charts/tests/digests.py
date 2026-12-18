@@ -37,6 +37,12 @@ IMAGES = {
         "image",
         "cache.image",
     ],
+    # The CPU speech server (SUP-1127). One image, third-party, published to the
+    # append-only chart repository — so a default that is a tag, or a placeholder
+    # nobody replaced, is a chart version that can never be fixed in place.
+    "swarm-speech-server": [
+        "image",
+    ],
     # Confidential Vulnerability Analysis (SUP-843). One image, first-party,
     # built from our fork — and the only image the whole listing adds, since the
     # console, the workbench and the egress guard run inside it from a ConfigMap
