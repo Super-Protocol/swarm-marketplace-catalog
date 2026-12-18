@@ -505,7 +505,44 @@ type: application
 # and `checksum/public-config` move with the chart label the ConfigMaps carry —
 # the rendered `router.yaml` is otherwise unchanged, key for key. Anyone pinning
 # this deployment's evidence digest re-pins once.
-version: 0.16.0
+# 0.17.0 is the fix for a route that could take the whole deployment down
+# (SUP-1142). `POST /v1/audio/transcriptions` accepts 25 MiB, and an upload is
+# buffered whole and held until the transcriber answers — a minute and a half for
+# a three-minute recording on CPU Whisper. On 0.16.0's `250m` / `1Gi` that was
+# enough for three concurrent 5.5 MiB uploads, every one inside the route's own
+# documented limit, to miss 21 readiness probes, then 7 liveness probes, and be
+# `OOMKill`ed: four restarts, and for about a minute of each one *every* caller
+# got the ingress's `502`/`503` HTML page rather than this surface's error
+# vocabulary. Any client holding a valid key could do that to all the others with
+# a voice note. Two template changes and no new values:
+#
+#   * `resources` is **1 CPU / 2 GiB**, request equal to limit as before, sized
+#     from the 25 MiB body limit instead of from a JSON chat workload. A quarter
+#     of a core cannot both stream a multipart body and answer a liveness probe on
+#     the same event loop. `values.yaml` carries the arithmetic.
+#   * all three probes carry a `timeoutSeconds` — 5s on startup and readiness, 10s
+#     on liveness — because the Kubernetes default is **one second**, and one
+#     second is not a budget a legitimately busy Node process can meet. The
+#     fallback is now a slow request rather than a restart; a process that has
+#     actually stopped answering still fails five liveness probes in a row.
+#
+# **This is +750m CPU and +1 GiB per API pod**, which is the one figure to carry
+# into the deploy train: the listing's `resources.min` (5 CPU / 14 GiB) still
+# covers the rendered default — it rises from ~1.70 CPU / 4.7 GB to ~2.45 CPU /
+# 5.7 GB — so neither minimum moves, but a cloud sized tightly against the old
+# figures has to have the room before the new listing is deployed.
+#
+# The third lever is in the image rather than here, and the two are meant to ship
+# together: the router now bounds how much uploaded audio one process may hold at
+# once (`server.maxConcurrentUploadBytes`, 64 MiB by default) and sheds what does
+# not fit as `503 upload_capacity` with `Retry-After`, in its own error shape,
+# before the body is read. No chart value for it — like
+# `server.maxInferenceRequestBytes`, the image's default is what a deployment
+# gets, and the memory figure above is sized to hold it.
+#
+# A minor and not a patch: `resources` and the probes move on an existing pod, so
+# anyone pinning this deployment's evidence digest re-pins once.
+version: 0.17.0
 appVersion: "0.4.1"
 dependencies:
   # Three PostgreSQL instances under Patroni, one per node, with synchronous

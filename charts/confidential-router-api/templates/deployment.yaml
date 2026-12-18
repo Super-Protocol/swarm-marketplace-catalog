@@ -107,22 +107,38 @@ spec:
             {{- include "confidential-router-api.env" . | nindent 12 }}
           # `/health` does a real database round trip, so an unready pod is one
           # that cannot serve rather than one that has merely started.
+          #
+          # Every one of them carries a `timeoutSeconds` because the default is
+          # **one second**, and one second is not a budget a legitimately busy
+          # Node process can always meet: `/health` is answered on the same event
+          # loop that is buffering and re-emitting a multi-megabyte audio upload,
+          # and under the CPU this container used to be given, a pod that was
+          # merely busy missed 21 readiness probes and then 7 liveness probes and
+          # was killed for it (SUP-1142). A restart answers *every* caller with
+          # the ingress's own error page for about a minute, which is a far worse
+          # outcome than the slow request the probe was reacting to. The fallback
+          # these numbers choose is therefore "slow", not "dead": a process that
+          # has actually stopped answering still fails 5 liveness probes in a row
+          # and is replaced, which from the first failure is at most 200s.
           startupProbe:
             httpGet:
               path: /health
               port: http
             periodSeconds: 5
+            timeoutSeconds: 5
             failureThreshold: 60
           readinessProbe:
             httpGet:
               path: /health
               port: http
             periodSeconds: 10
+            timeoutSeconds: 5
           livenessProbe:
             httpGet:
               path: /health
               port: http
             periodSeconds: 30
+            timeoutSeconds: 10
             failureThreshold: 5
           volumeMounts:
             {{- include "confidential-router-api.volumeMounts" . | nindent 12 }}
