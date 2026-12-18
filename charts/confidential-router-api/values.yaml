@@ -16,7 +16,7 @@
 image:
   registry: ghcr.io
   repository: super-protocol/confidential-router/router-api
-  digest: sha256:38380d5d0eb4541f41175fc272127746500c43c307951e921439b48d2cb13ba2
+  digest: sha256:e1395432a1dc90932e550d5d8509b50fc352b88eae7160bace2da35bcd8101cc
   tag: ""
   pullPolicy: IfNotPresent
 
@@ -515,7 +515,7 @@ externalEndpoints:
   image:
     registry: ghcr.io
     repository: super-protocol/confidential-router/gatekeeper
-    digest: sha256:8e2b23b83ebc4c3d61f0e7725fa313bfc38e4dd2a4879a705ea8288199bf3d11
+    digest: sha256:d2b79e2715a24e5cf4ad964a4e0399ac76c4defd467f99474db1137974bed363
     tag: ""
     pullPolicy: IfNotPresent
 

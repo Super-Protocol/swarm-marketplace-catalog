@@ -116,5 +116,11 @@ type: application
 # `Super-Protocol/confidential-router` attest to two different commits — so this
 # version is what lets chart `confidential-router-api` 0.18.0 carry the audio
 # fixes at all. No template change.
-version: 0.2.21
+# 0.2.22 (SUP-1142) re-pins the console to `main-0d52ef4` and **carries no console
+# change at all** — the fix it travels with is in the shared logging library and
+# in router-api. It is here for the reason 0.2.18 wrote down and 0.2.21 repeated:
+# both halves of a train ship from one revision, and `verify-pins` refuses a
+# revision whose pins from `Super-Protocol/confidential-router` attest to two
+# different commits. No template change.
+version: 0.2.22
 appVersion: "0.4.1"

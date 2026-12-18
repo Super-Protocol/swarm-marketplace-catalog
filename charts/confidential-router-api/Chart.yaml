@@ -589,7 +589,43 @@ type: application
 # A minor and not a patch: two container digests move, and `checksum/config` and
 # `checksum/public-config` move with the chart label the ConfigMaps carry. Anyone
 # pinning this deployment's evidence digest re-pins once.
-version: 0.18.0
+# 0.19.0 exists because 0.18.0 is not deployable. QA's acceptance run on listing
+# 0.21.1 found that the route this family of versions is about could still take
+# the deployment down, by a **cheaper** path than the one SUP-1142 was filed for:
+# a single upload the route itself refuses with `400 audio_too_long` — one
+# request, no concurrency, nothing else on the deployment — and `router-api` dies
+# 10 to 60 s later. Seven times in forty minutes, three of them with that one
+# refused upload as the only traffic the route saw.
+#
+# `router-api` therefore moves to `main-0d52ef4`, which is 0.18.0's build plus
+# SUP-1142's second fix (#205). The cause was in the logger, not in the route:
+# the sanitiser applied to every log record walked a `Buffer` as an object, and a
+# buffer's own enumerable keys are its byte indices — one rebuilt entry per byte,
+# measured at 190 bytes of heap per byte of body. The record pino writes when a
+# request completes carries the Express request, and only a *refused* upload still
+# held its bytes by then (a forwarded one is released before the forward), so a
+# 9.5 MiB refusal took the process past the 1120 MiB V8 heap a 2 GiB container
+# gets, tens of seconds after the client already had its `400`. Raw bytes are now
+# summarised rather than walked, with a ceiling on the whole record behind it.
+#
+# **The gatekeeper digest moves with it and carries no Go change.** Nothing in
+# #205 touches `apps/gatekeeper`; the repository requires every first-party pin in
+# one revision to attest to the same commit (`verify-pins`), which is the rule
+# that makes an evidence digest describe one source revision rather than a
+# mixture. `confidential-router-ui` 0.2.22 moves for the same reason and with no
+# console change either. 0.18.0's own coupling still holds and is the reason that
+# rule is not merely bookkeeping: the sidecar there had to move because
+# router-api had started writing a configuration key only the new binary knows.
+#
+# **No values change and no new deploy parameter.** The rendered `router.yaml` is
+# unchanged key for key; the 1 CPU / 2 GiB pod and the probe timeouts from 0.17.0
+# stand, and QA confirmed the concurrency half they were sized for is fixed —
+# three concurrent 5.5 MiB uploads leave `restartCount` alone.
+#
+# A minor and not a patch: two container digests move, and `checksum/config` and
+# `checksum/public-config` move with the chart label the ConfigMaps carry. Anyone
+# pinning this deployment's evidence digest re-pins once.
+version: 0.19.0
 appVersion: "0.4.1"
 dependencies:
   # Three PostgreSQL instances under Patroni, one per node, with synchronous
