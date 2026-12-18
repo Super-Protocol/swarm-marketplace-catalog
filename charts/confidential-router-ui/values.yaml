@@ -4,7 +4,7 @@
 image:
   registry: ghcr.io
   repository: super-protocol/confidential-router/router-ui
-  digest: sha256:f964d070cbf6b20d6b3f09f295aa86b22dcfc8947b7c64184bfb0d1bd3d74206
+  digest: sha256:47ffdc23307f0bd99ed77cb502c8a637a2ed4b70339aed1396d8be9391205710
   tag: ""
   pullPolicy: IfNotPresent
 

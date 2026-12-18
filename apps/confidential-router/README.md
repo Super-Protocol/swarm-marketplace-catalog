@@ -146,6 +146,31 @@ the console's admin section, which is what keeps the deployment's attested snaps
 everybody: two deployments of this listing version still publish the same digest, however
 differently they are configured afterwards.
 
+### Speech to text, metered per second (0.21.0)
+
+From listing 0.21.0 the API serves a fourth OpenAI route, `POST /v1/audio/transcriptions`, against
+a registered speech endpoint — the [whisper-large-v3-turbo](../whisper-large-v3-turbo) listing is
+one — through the same attesting egress every completion already goes through:
+
+```python
+client.audio.transcriptions.create(model="whisper-large-v3-turbo", file=open("call.mp3", "rb"))
+```
+
+It is **metered per second of speech, not per token**. The price is a per-model figure set in the
+console's admin section beside the per-token ones, so it is a run-time decision and not a chart
+value, and a model registered before this version costs nothing on the route because it serves none.
+A transcription appears in Logs with the seconds it was billed for, and in `/v1/models` with
+`capabilities: ["transcription"]`, no context length, and `pricing.audio_per_second_micros`.
+
+The trust claim is the one every other route makes: the response's `usage` carries `audio_seconds`
+beside `cost_micros`, the endpoint and its `evidence_digest`, and `response_format=text` — which has
+no JSON body to put them in — returns the digest in `X-Confidential-Router-Evidence-Digest`.
+
+Two limits worth knowing before a client meets them. The upload ceiling is **25 MiB**, refused in
+the OpenAI error shape; the API Ingress allows 30 MB on purpose so that refusal is the router's and
+not nginx's HTML page. And `srt`, `vtt` and `stream` are refused at admission — the route is
+synchronous.
+
 ## Prerequisites
 
 - **Two hostnames**, one for the console and one for the API. Take the ones offered and the DNS is
