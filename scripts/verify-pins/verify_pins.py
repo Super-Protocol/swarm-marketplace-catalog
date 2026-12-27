@@ -84,8 +84,8 @@ DEFAULT_REGISTRY = "docker.io"
 
 # Where to look for the signed bundle, in order. The registry first, because the
 # attestations of a **private** source repository are not readable through the
-# GitHub API by this repository's workflow token — confidential-s3 is private, and
-# its three digests came back HTTP 404 on the first CI run of this job while the
+# GitHub API by this repository's workflow token — confidential-s3 was private when
+# this job first ran, and its three digests came back HTTP 404 on that run while the
 # public router's verified fine. The bundle in the registry needs no such access,
 # and trusting it no more: it is verified against the same Sigstore certificate
 # identity and the same subject digest, so the registry is transport and not an
