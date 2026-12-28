@@ -1,0 +1,21 @@
+# A fixture, not a chart. scripts/verify-pins/run.sh renders no templates from this —
+# only the image pins are read. See ../README.md.
+#
+# The second listing on the same chart — the shape `cohort-agent` already ships as its
+# one-line Lab C variant (SUP-1251). This one's allow-list names the gatekeeper and
+# forgets the API, so the chart pin the listing above supplies is missing here: a
+# deployment of THIS listing renders an image the marketplace has no digest to rewrite,
+# and the cloud refuses a manifest naming an image the allow-list does not carry.
+apiVersion: swarm.cloud/v1alpha1
+kind: AppDefinition
+metadata:
+  name: confidential-router-lab
+  version: "0.18.3"
+components:
+  - name: router-api
+    source:
+      type: helm
+      chart: confidential-router-api
+    images:
+      - name: ghcr.io/super-protocol/confidential-router/gatekeeper
+        digest: sha256:e57e4f2f1952d6b369086a72e28ea42f7d8ac93f4dc39b76217bfb8bf9c1958b

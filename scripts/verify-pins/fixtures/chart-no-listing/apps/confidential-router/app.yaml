@@ -1,0 +1,20 @@
+# A fixture, not a chart. scripts/verify-pins/run.sh renders no templates from this —
+# only the image pins are read. See ../README.md.
+#
+# The listing lost the component that installed `confidential-router-api` — a split
+# listing, a renamed chart, a component dropped. The chart is still published by
+# publish-charts.yml and still installable from the chart repository on its own, and
+# there is no longer anything above it to supply the digest it leaves out.
+apiVersion: swarm.cloud/v1alpha1
+kind: AppDefinition
+metadata:
+  name: confidential-router
+  version: "0.18.3"
+components:
+  - name: router-ui
+    source:
+      type: helm
+      chart: confidential-router-ui
+    images:
+      - name: ghcr.io/super-protocol/confidential-router/router-ui
+        digest: sha256:af8ea605f79472d9d74806fac154a390fe1fae8c4b3277d83ec412d6b9d93fbf

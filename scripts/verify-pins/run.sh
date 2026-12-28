@@ -83,6 +83,24 @@ PY
   echo "  ok    $name"
 }
 
+# The job summary of a case that has already run. case_run reads stdout, and stdout is
+# not what anybody reads on a pull request: the Markdown is. Where a verdict exists to
+# be reported — the heading a chart pin left to its listing appears under, and the
+# listing named beside it — the assertion belongs on the surface that carries it.
+summary_says() {
+  local name="$1"
+  shift
+
+  for needle in "$@"; do
+    if ! grep -qF -- "$needle" "$work/$name.md"; then
+      echo "  FAIL  $name: the job summary never says \"$needle\""
+      failures=$((failures + 1))
+      return
+    fi
+  done
+  echo "  ok    $name summary"
+}
+
 echo "verify-pins fixtures"
 
 # The train on main. Three first-party pins, one source revision, and the commit
@@ -116,6 +134,48 @@ case_run first-party-tag-only 1 \
 case_run string-form-pin 1 \
   "charts/confidential-router-ui/values.yaml: image" \
   "is first-party and declares no digest"
+
+# A chart that names no version at all — no digest and no tag — and a listing that
+# declares the digest for it. That is not an unpinned image, it is the pin living in the
+# listing (ADR-007 item 4): the marketplace rewrites the render to the declared digest,
+# which this same run traces to a commit two rows above. The case that matters next to
+# `tag-not-digest` and `string-form-pin`: those two also leave the chart's digest empty,
+# and they are still failures, because a tag is a version the chart does name.
+case_run listing-pinned 0 \
+  "charts/confidential-router-api/values.yaml: image" \
+  "pinned by apps/confidential-router/app.yaml: components[router-api].images" \
+  "every first-party pin traces to an attested commit"
+
+summary_says listing-pinned \
+  '### Pinned by the listing' \
+  '| `charts/confidential-router-api/values.yaml: image` | `ghcr.io/super-protocol/confidential-router/router-api` | `apps/confidential-router/app.yaml: components[router-api].images` |'
+
+# The same string pin with no tag either, and the listing declaring the right digest —
+# which is `listing-pinned` in every respect except the one that matters. A string is
+# rendered into the Pod spec as the bytes it is: no template composes the reference, so
+# nothing refuses what is missing, and the deployment pulls `:latest`. Leaving a pin to
+# the listing is something only the mapping form can do.
+case_run string-form-untagged 1 \
+  "charts/confidential-router-ui/values.yaml: image" \
+  "is first-party and declares no digest"
+
+# Two listings on one chart and only one of them declares the repository — the shape
+# `cohort-agent` already has a second listing for (SUP-1251). The condition is every
+# listing, not any: the chart renders an image the Lab variant's allow-list does not
+# carry, so that deployment has nothing to be rewritten to and the cloud refuses the
+# manifest. Accepting it because the other listing declares it would pass a pin that is
+# only pinned somewhere else.
+case_run listing-pin-undeclared 1 \
+  "charts/confidential-router-api/values.yaml: image" \
+  "is first-party and declares no digest, and neither does apps/confidential-router-lab/app.yaml: components[router-api].images"
+
+# The same chart with no listing above it at all. publish-charts.yml publishes every
+# chart with a Chart.yaml whether a listing references it or not, and it is installable
+# from the chart repository on its own — so "the listing declares it" is not a reading
+# available here, and the pin is simply missing.
+case_run chart-no-listing 1 \
+  "charts/confidential-router-api/values.yaml: image" \
+  "no listing installs chart confidential-router-api to declare one"
 
 # A decoy resolved dependency ahead of the git one, with the commit behind it
 # forged. Reading resolvedDependencies[0] finds no gitCommit there, skips the
