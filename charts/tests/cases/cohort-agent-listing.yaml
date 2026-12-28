@@ -1,0 +1,88 @@
+# What `apps/cohort-agent/app.yaml` renders, and the only shape it can render.
+#
+# One case, because the listing has one: the board is fixed on and the session is
+# a constant, so every deployment of a version produces the same manifests and
+# differs only in the two hostnames and in the contents of one Secret — which is
+# the single property `evidence.expectedDigest` rests on (ADR-007 item 6). A
+# second case here would be a second render of the same shape.
+#
+# The chart's other shapes — a tag render with no digests, TLS terminated at this
+# Ingress, a pull secret already in the namespace — are exercised where the chart
+# is authored, in `Super-Protocol/cohort-agent` under `listing/tests/`, together
+# with the two invariants no golden can state: that `evidence.exclude` names
+# exactly the pointers the chart annotates, and that two organizations' renders
+# are identical outside the Secrets.
+#
+# The digests are the four this listing version pins, by hand rather than by
+# reference: a golden is a record of a render, so the version it recorded has to
+# be readable in it.
+hostname: clinic.conf-apps.example.test
+sessionId: s-cohort
+images:
+  gate:
+    digest: sha256:74afb0f2318fd061993f21acb331c0ec60788d2ac01612db4949793459735e1f
+  node:
+    digest: sha256:a53c805d8215a5ceb5927d5bcbfe6bfedc0f2427508c28684565557f502555ad
+  recordsMcp:
+    digest: sha256:203bc6ac437e5a1dee5d8dd1817621b0b49abe5afc152ca4ae1dbdb40ad04118
+  dashboard:
+    digest: sha256:a2eb7bb27cfa1518cb30258600570d649901da09f40586a727c24e8982cb3862
+dashboard:
+  enabled: true
+  hostname: clinic-board.conf-apps.example.test
+  peerStatusUrls:
+    - https://pharma.conf-apps.example.test/public/status
+  boardOrder:
+    - pharma.conf-apps.example.test
+    - clinic.conf-apps.example.test
+  pollIntervalMs: 250
+# A fixture pack, not a signed one: the node refuses an unsigned pack at boot and
+# nothing boots here. What the render needs from it is its `policies` section,
+# which becomes the second Secret, and the bytes of the whole document, which
+# become the first. Both are Secrets, so neither reaches the evidence snapshot.
+organizationPack: |
+  {
+    "version": "1",
+    "organization": "clinic",
+    "officer": {
+      "kid": "fixture-officer",
+      "jwk": {
+        "kty": "EC",
+        "crv": "P-256",
+        "alg": "ES256",
+        "use": "sig",
+        "x": "FIXTURE",
+        "y": "FIXTURE"
+      }
+    },
+    "trust": {
+      "version": "1",
+      "organization": "clinic",
+      "roots": [],
+      "peers": [
+        {
+          "hostname": "lab-a.conf-apps.example.test",
+          "organization": "lab-a",
+          "cloud": "fixture",
+          "cloudBuild": "fixture"
+        }
+      ],
+      "approvedDigests": [],
+      "boundary": {
+        "role": "clinic",
+        "evidenceDigest": "0000000000000000000000000000000000000000000000000000000000000000",
+        "cloud": "fixture",
+        "cloudBuild": "fixture",
+        "datasetId": "clinic-records",
+        "passportScope": { "depth": 1, "kMin": 10, "kMax": 20 }
+      }
+    },
+    "trustSignature": "FIXTURE.NOT.A.SIGNATURE",
+    "policies": {
+      "boundary.cedar": "@id(\"fixture\")\npermit(principal, action, resource);\n",
+      "entities.json": "[]\n",
+      "policy-set.json": "{\"version\":\"fixture\"}\n",
+      "policy-set.sig": "FIXTURE\n",
+      "schema.cedarschema": "// fixture\n"
+    }
+  }

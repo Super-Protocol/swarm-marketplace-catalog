@@ -21,15 +21,23 @@ cd "$root"
 # only for the label: those charts address one another by `<release>-<subchart>` and the
 # listing resolves the same names through `{{ components.agent.release }}`, so a golden taken
 # under a different release name would not be the deployment anybody gets.
-release_for()   { case "$1" in confidential-s3) printf 'cs3' ;; confidential-clinical-documentation) printf 'ccd' ;; rapids-singlecell-notebook) printf 'sc' ;; transaction-model-notebook) printf 'tfm' ;; text-embeddings-server|milvus-standalone|confidential-rag) printf 'rag' ;; confidential-vulnerability-analysis) printf 'va' ;; patroni-postgresql) printf 'pg' ;; swarm-model-server) printf 'ms' ;; swarm-speech-server) printf 'ss' ;; swarm-doc-ingest) printf 'di' ;; conversational-analyst-*) printf 'analyst' ;; *) printf 'cr' ;; esac; }
-namespace_for() { case "$1" in confidential-s3) printf 'confidential-s3' ;; confidential-clinical-documentation) printf 'clinical-doc' ;; rapids-singlecell-notebook) printf 'single-cell' ;; transaction-model-notebook) printf 'transaction-model' ;; text-embeddings-server|milvus-standalone|confidential-rag) printf 'confidential-rag' ;; confidential-vulnerability-analysis) printf 'vuln-analysis' ;; patroni-postgresql) printf 'patroni' ;; swarm-model-server) printf 'model-server' ;; swarm-speech-server) printf 'speech-server' ;; swarm-doc-ingest) printf 'doc-ingest' ;; conversational-analyst-*) printf 'conversational-analyst' ;; *) printf 'confidential-router' ;; esac; }
+#
+# `cohort-agent` is the other exception, and for the same reason read the other way round. Its
+# chart templates object names from the release, and the marketplace names a component's release
+# `<listing name>-<component name>` — which for a listing whose one component carries the
+# listing's own name is `cohort-agent-cohort-agent`. That string is what the listing's
+# `evidence.exclude` entries are compared against, by exact match, so a golden taken under
+# `cohort-agent` would record object names no deployment produces (the analyst shipped exactly
+# that mistake, SUP-823).
+release_for()   { case "$1" in cohort-agent) printf 'cohort-agent-cohort-agent' ;; confidential-s3) printf 'cs3' ;; confidential-clinical-documentation) printf 'ccd' ;; rapids-singlecell-notebook) printf 'sc' ;; transaction-model-notebook) printf 'tfm' ;; text-embeddings-server|milvus-standalone|confidential-rag) printf 'rag' ;; confidential-vulnerability-analysis) printf 'va' ;; patroni-postgresql) printf 'pg' ;; swarm-model-server) printf 'ms' ;; swarm-speech-server) printf 'ss' ;; swarm-doc-ingest) printf 'di' ;; conversational-analyst-*) printf 'analyst' ;; *) printf 'cr' ;; esac; }
+namespace_for() { case "$1" in cohort-agent) printf 'cohort-agent' ;; confidential-s3) printf 'confidential-s3' ;; confidential-clinical-documentation) printf 'clinical-doc' ;; rapids-singlecell-notebook) printf 'single-cell' ;; transaction-model-notebook) printf 'transaction-model' ;; text-embeddings-server|milvus-standalone|confidential-rag) printf 'confidential-rag' ;; confidential-vulnerability-analysis) printf 'vuln-analysis' ;; patroni-postgresql) printf 'patroni' ;; swarm-model-server) printf 'model-server' ;; swarm-speech-server) printf 'speech-server' ;; swarm-doc-ingest) printf 'doc-ingest' ;; conversational-analyst-*) printf 'conversational-analyst' ;; *) printf 'confidential-router' ;; esac; }
 
 RELEASE=cr
 NAMESPACE=confidential-router
 CHARTS=(confidential-router-api confidential-router-litellm confidential-router-ollama confidential-router-ui confidential-s3 patroni-postgresql swarm-model-server swarm-speech-server rapids-singlecell-notebook transaction-model-notebook swarm-doc-ingest
         conversational-analyst-platform conversational-analyst-embeddings conversational-analyst-identity conversational-analyst-agent conversational-analyst-gateway conversational-analyst-grounding
         text-embeddings-server milvus-standalone confidential-rag confidential-vulnerability-analysis
-        confidential-clinical-documentation)
+        confidential-clinical-documentation cohort-agent)
 
 update="${UPDATE:-}"
 failures=0
@@ -92,6 +100,7 @@ for chart in "${CHARTS[@]}"; do
     confidential-rag) values="charts/tests/cases/rag-stack.yaml" ;;
     confidential-vulnerability-analysis) values="charts/tests/cases/vuln-analysis-stack.yaml" ;;
     confidential-clinical-documentation) values="charts/tests/cases/clinical-doc-stack.yaml" ;;
+    cohort-agent) values="charts/tests/cases/cohort-agent-listing.yaml" ;;
   esac
   if output=$(helm lint "charts/$chart" --values "$values" 2>&1); then
     pass "$chart"

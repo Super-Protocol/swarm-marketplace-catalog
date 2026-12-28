@@ -1,0 +1,32 @@
+{{/*
+The one thing that differs between two deployments of this version.
+
+It is a ConfigMap rather than three environment entries in the Pod spec so that
+there is exactly one JSON Pointer to exclude from the evidence, instead of an
+index per container that moves the next time an entry is added. `/data` holds
+the hostname — and, when the dashboard is enabled, which organizations its board
+reads and in what order — and nothing else, so excluding all of it hides nothing
+a reader would want.
+
+Everything per-organization that a container needs as a value belongs here for
+the same reason: a list of peers rendered into the Pod spec would make two
+deployments of one listing version measure differently (ADR-007 item 6), which is
+exactly what the chart tests catch.
+*/}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "cohort-agent.publicConfigName" . }}
+  labels:
+    {{- include "cohort-agent.labels" . | nindent 4 }}
+  annotations:
+    # Declared in the listing's `evidence.exclude` as well: the marketplace reads
+    # that to show the exclusion beside the digest, and a digest shown next to
+    # "no exclusions" misleads (ADR-007 item 5).
+    swarm.io/exclude-evidence-fields: "/data"
+data:
+  hostname: {{ required "hostname is required: a node that guessed its own would publish an identity document nobody can bind to its evidence" .Values.hostname | quote }}
+  {{- if .Values.dashboard.enabled }}
+  dashboardPeerStatusUrls: {{ join "," .Values.dashboard.peerStatusUrls | quote }}
+  dashboardBoardOrder: {{ join "," .Values.dashboard.boardOrder | quote }}
+  {{- end }}

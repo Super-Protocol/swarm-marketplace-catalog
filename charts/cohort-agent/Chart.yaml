@@ -1,0 +1,20 @@
+apiVersion: v2
+name: cohort-agent
+description: >-
+  A Cohort Agent node: the inbound gate that attests a peer before anything
+  reaches it, the node that holds the keys, the boundary engine and the receipts,
+  and the MCP server over the organization's own records.
+type: application
+# Append-only in the catalog chart repository: a change is a new version here,
+# never an edit in place (ADR-007 item 5).
+#
+# 0.1.1 — the `node` container gets `COHORT_DATA_ROOT`, so the PSI party can read a laboratory's
+# identifier set (SUP-1246). 0.1.0's template was edited twice after it was first served, by
+# SUP-1248 and again by SUP-1246, which is exactly what this line forbids: a deployment that
+# reconfigures asks the repository for the version it was created from, so an edited 0.1.0 would
+# hand it a render nobody measured. Both edits are in 0.1.1 and 0.1.0 is left as it was served.
+version: 0.1.1
+appVersion: "0.1.0"
+home: https://github.com/Super-Protocol/cohort-agent
+sources:
+  - https://github.com/Super-Protocol/cohort-agent
