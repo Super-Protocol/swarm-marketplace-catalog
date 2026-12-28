@@ -32,6 +32,26 @@ direction or not at all.
    subchart naming its own image by tag is the vendor's contract and the listing rewrites
    it, so that shape is reported rather than failed.
 
+   One shape passes without a digest, as its own verdict: a **chart that names no version
+   at all** — neither a `digest` nor a `tag` — every one of whose installing listings
+   declares that repository with a digest in `components[].images[]`. That is not an image
+   left unpinned, it is a chart leaving the pin to its listing (ADR-007 item 4 in
+   `cohort-agent`): the listing declares the digests, the marketplace rewrites the rendered
+   spec to them, and the chart refuses a render carrying neither rather than defaulting to
+   a version nobody named. The pin is then traced where it is written down — the listing's
+   own entry, checked by everything below — and the chart's row says `listing-pinned` in
+   the job summary, under its own heading, naming the component that carries the digest.
+   Every installing component, not any: a chart installed by two listings and declared by
+   one of them renders, in the other's deployment, an image that deployment's allow-list
+   does not carry. A chart no listing installs at all stays a failure too — `publish-charts.yml`
+   publishes it regardless and it is installable from the chart repository on its own, so
+   there is nothing above it to supply what it left out. A tag keeps failing: a tag is a
+   version the chart *does* name, and it is the one a plain `helm install` would pull. So
+   does a bare string — `image: ghcr.io/super-protocol/…/node` with nothing after it —
+   because only the mapping form can leave a pin to its listing: there, a template composes
+   the reference and can refuse a render with neither part, as `cohort-agent.image` does;
+   a string is written into the Pod spec as the bytes it is and pulls `:latest`.
+
    A pin written as one string — `image: ghcr.io/super-protocol/…/router-ui:main-deadbeef`
    — counts as a pin, not only a mapping with `repository`. Recognising only mappings let
    that form through with the job green and the chart simply absent from the verdict, which
@@ -109,8 +129,8 @@ the answers are kept, so a digest pinned in both a chart and its listing is look
 
 `fixtures/main-attestations.json` is the real `gh attestation verify --format json` output
 for the pins on `main`, trimmed to the fields a verdict reads. Each case under `fixtures/`
-is a small repository tree — one listing, two charts — read with that recording overlaid by
-the case's own `attestations.json`.
+is a small repository tree — a listing or two, a chart or two — read with that recording
+overlaid by the case's own `attestations.json`.
 
 Recordings rather than live lookups, because most of these shapes cannot be produced live
 at all: nobody can push an image to `ghcr.io/super-protocol` that has no attestation, or
@@ -123,6 +143,10 @@ never run.
 | `good-train` | the 0.18.3 train: three first-party pins, one source revision, and the commit printed in full — a reviewer reads the summary instead of re-running anything |
 | `tag-not-digest` | `digest: ""` with the tag filled in, which is what a chart looks like mid-re-pin and what every other check here passes |
 | `first-party-tag-only` | the same mistake made by deleting the key rather than emptying it |
+| `listing-pinned` | a chart naming no version at all, with every installing listing declaring the digest — the pin is in the listing, and it passes as that |
+| `string-form-untagged` | the same thing said as a bare string, where no template composes the reference and the deployment pulls `:latest` |
+| `listing-pin-undeclared` | two listings on one chart, one of them not declaring the repository: pinned somewhere else is not pinned |
+| `chart-no-listing` | the same chart with no listing above it, where "the listing declares it" is not a reading available |
 | `no-attestation` | a digest nothing attests — a local build, or a registry the release workflow never pushed to |
 | `split-train` | the half-rebased listing: two real digests, two valid attestations, two commits |
 | `forged-predicate` | the SLSA predicate's commit against the signing certificate's |
@@ -176,6 +200,22 @@ chart render is held to it by `charts/tests/declared_images.py`. Where a listing
 no `images:` at all — `conversational-analyst` today — its charts' tag pins are reported
 here and enforced nowhere, which is a real gap in a different check's territory and not one
 this job can close by failing the catalog as it stands.
+
+`listing-pinned` reads a chart's **values**, not its render, and that is a known sharp
+edge rather than a subtlety: an image a chart renders only under a condition is required
+of every listing installing that chart, including a listing that switches it off.
+`charts/cohort-agent` defaults `dashboard.enabled: false` and gates its dashboard
+container on it, so a second listing on that chart — the one-line Lab C variant
+(SUP-1251) — would have to declare the dashboard image in `images:` even though its
+deployment never pulls one, or that chart's four pins go red for all of its installers.
+Declaring it is harmless: `images:` is an allow-list the cloud enforces one way
+(§2.7 refuses a rendered image that is not in it) and `charts/tests/declared_images.py`
+checks the same direction, so an entry nothing renders costs a line and changes nothing.
+Rendering the chart per listing to find out which images it actually produces is what
+`declared_images.py` does with a values case per shape, and it is not something this job
+can do from the pins alone. The edge fails closed and names the listing it wants the
+digest from, which is the right way round for a provenance gate — but it is a false
+failure when it happens, and worth knowing before it does.
 
 One shape of pin is still unresolved rather than checked: a mapping under an `…image` key
 that declares a `digest` or `tag` but no `repository`, which is how a chart overrides only

@@ -1,0 +1,9 @@
+# A fixture, not a chart. scripts/verify-pins/run.sh renders no templates from this —
+# only the image pins are read. See ../README.md.
+#
+# The string form with no tag either, which looks like a chart leaving the pin to its
+# listing and is not one. A string renders into the Pod spec as these exact bytes: no
+# template composes it, so nothing refuses the render, and what a deployment pulls is
+# `:latest`. The listing beside it declares the right digest, which is what makes this
+# the shape that would otherwise slip through as `listing-pinned`.
+image: ghcr.io/super-protocol/confidential-router/router-ui

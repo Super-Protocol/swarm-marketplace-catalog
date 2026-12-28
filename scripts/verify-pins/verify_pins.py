@@ -22,7 +22,11 @@ What is checked, per pin:
 
   1. The pin is a real `sha256:` digest, not a tag and not the all-zero
      placeholder. A first-party image declaring no digest at all fails too — our
-     own images are digest-pinned or they are not pinned.
+     own images are digest-pinned or they are not pinned. The one exception is a
+     chart that names no version at all, neither digest nor tag, and whose every
+     installing listing declares the digest of that repository: that pin is
+     `listing-pinned` rather than unpinned, and it is traced where it is written
+     down.
   2. `gh attestation verify oci://<registry>/<repository>@<digest>` against the
      source repository derived from the image path exits 0, and the attestation's
      subject is the declared digest under the declared name. The signed bundle is
@@ -82,6 +86,10 @@ FIRST_PARTY_SOURCE_OWNER = "Super-Protocol"
 
 DEFAULT_REGISTRY = "docker.io"
 
+# How a `listing-pinned` verdict says where the pin actually is. One phrase, used by the
+# console line and taken back off for the summary's own column, so the two cannot drift.
+PINNED_BY = "pinned by "
+
 # Where to look for the signed bundle, in order. The registry first, because the
 # attestations of a **private** source repository are not readable through the
 # GitHub API by this repository's workflow token — confidential-s3 was private when
@@ -136,10 +144,25 @@ class Pin:
     digest: str  # "" when the pin declares none
     tag: str
     declares_digest: bool
+    # Whether the template composes the reference out of `repository` and a `digest` or
+    # `tag` beside it, rather than reading one written-out string. Only a composed pin can
+    # leave its version to the listing: an absent digest is then a hole the template sees
+    # and can refuse, where a string renders into the Pod spec verbatim and pulls `:latest`.
+    composed: bool = False
+    # Which chart this was read from, or which listing component declared it — the
+    # `listing-pinned` verdict is a question about one chart and the allow-lists of
+    # the components installing it, and recovering either by re-parsing `origin` and
+    # `key` is reading a sentence to get a fact back out of it. Exactly one is set.
+    chart: str = ""
+    component: str = ""
 
     @property
     def where(self) -> str:
         return f"{self.origin}: {self.key}"
+
+    @property
+    def name(self) -> str:
+        return f"{self.registry}/{self.repository}"
 
     @property
     def reference(self) -> Reference | None:
@@ -170,6 +193,39 @@ class Bundle:
     name: str
     kind: str  # "listing" or "chart"
     pins: list[Pin] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class Installer:
+    """A listing component that installs a chart, and the repositories its allow-list pins.
+
+    A component is the unit rather than a listing, because the allow-list is: the render
+    path refuses a manifest naming an image that is not in *that component's* `images:`
+    (marketplace specification §2.7), so a digest declared under a sibling component is
+    not one this chart's render can be rewritten to.
+    """
+
+    listing: str
+    component: str
+    declared: frozenset[str]  # the image names this component declares a digest for
+
+    @property
+    def where(self) -> str:
+        return f"apps/{self.listing}/app.yaml: components[{self.component}].images"
+
+
+@dataclass
+class Catalog:
+    """What the repository declares: the bundles to verify, and who installs each chart.
+
+    The index is here because `listing-pinned` is not a question one bundle can answer. A
+    chart that leaves its first-party digest to its listing is pinned only while *every*
+    component installing it declares that repository — including the ones in other
+    listings, which the bundle being verified knows nothing about.
+    """
+
+    bundles: list[Bundle] = field(default_factory=list)
+    installers: dict[str, list[Installer]] = field(default_factory=dict)
 
 
 # --------------------------------------------------------------------------- #
@@ -209,6 +265,7 @@ def parse_image_string(value: str) -> dict:
         "digest": digest,
         "tag": tag,
         "declares_digest": bool(digest),
+        "composed": False,
     }
 
 
@@ -254,6 +311,7 @@ def image_blocks(node: object, path: list[str]) -> list[tuple[str, dict]]:
                         "digest": (node.get("digest") or "").strip(),
                         "tag": str(node.get("tag") or ""),
                         "declares_digest": "digest" in node,
+                        "composed": True,
                     },
                 )
             )
@@ -274,7 +332,7 @@ def chart_pins(root: Path, chart: str) -> list[Pin]:
     values = yaml.safe_load(values_path.read_text()) or {}
     pins = []
     for key, pin in image_blocks(values, []):
-        pins.append(Pin(origin=f"charts/{chart}/values.yaml", key=key, **pin))
+        pins.append(Pin(origin=f"charts/{chart}/values.yaml", key=key, chart=chart, **pin))
     return pins
 
 
@@ -303,40 +361,50 @@ def listing_pins(listing: str, definition: dict) -> list[Pin]:
                     digest=(image.get("digest") or named["digest"] or "").strip(),
                     tag="",
                     declares_digest=True,  # the specification has no tag here: an entry is a digest
+                    component=str(component.get("name")),
                 )
             )
     return pins
 
 
-def bundles(root: Path) -> list[Bundle]:
+def read_catalog(root: Path) -> Catalog:
     """One bundle per listing, plus one per chart no listing bundles yet.
 
     The second half is not decoration: publish-charts.yml publishes every chart
     with a Chart.yaml whether or not a listing references it, and a chart is
     installable from that repository on its own.
     """
-    found: list[Bundle] = []
+    catalog = Catalog()
     bundled_charts: set[str] = set()
 
     for app_yaml in sorted((root / "apps").glob("*/app.yaml")):
         listing = app_yaml.parent.name
         definition = yaml.safe_load(app_yaml.read_text()) or {}
         bundle = Bundle(name=listing, kind="listing")
-        bundle.pins += listing_pins(listing, definition)
+        own = listing_pins(listing, definition)
+        bundle.pins += own
+        declared: dict[str, set[str]] = {}
+        for pin in own:
+            if pin.digest:
+                declared.setdefault(pin.component, set()).add(pin.name)
         for component in definition.get("components") or []:
             chart = ((component.get("source") or {}).get("chart")) or ""
             if chart and (root / "charts" / chart / "values.yaml").exists():
                 bundled_charts.add(chart)
                 bundle.pins += chart_pins(root, chart)
-        found.append(bundle)
+                name = str(component.get("name"))
+                catalog.installers.setdefault(chart, []).append(
+                    Installer(listing, name, frozenset(declared.get(name, ())))
+                )
+        catalog.bundles.append(bundle)
 
     for values_path in sorted((root / "charts").glob("*/values.yaml")):
         chart = values_path.parent.name
         if chart in bundled_charts:
             continue
-        found.append(Bundle(name=chart, kind="chart", pins=chart_pins(root, chart)))
+        catalog.bundles.append(Bundle(name=chart, kind="chart", pins=chart_pins(root, chart)))
 
-    return found
+    return catalog
 
 
 # --------------------------------------------------------------------------- #
@@ -472,17 +540,60 @@ class Verifier:
 @dataclass
 class Verdict:
     pin: Pin
-    status: str  # "ok", "third-party" or "FAIL"
+    status: str  # "ok", "listing-pinned", "third-party" or "FAIL"
     commit: str = ""
     workflow: str = ""
     detail: str = ""
 
 
-def verify_pin(pin: Pin, verifier: Verifier) -> Verdict:
+def verify_listing_pinned(pin: Pin, reference: Reference, installers: list[Installer]) -> Verdict:
+    """The verdict for a first-party chart pin that names no version at all.
+
+    `listing-pinned`, not `ok`: nothing is traced here. What an attestation can be traced
+    from is the listing's own entry for the same repository, which that listing's bundle
+    carries and this gate verifies beside this pin — so the verdict says where the pin is,
+    and the pin is checked where it is.
+
+    Every installer, not any. A chart installed by two components and declared by one of
+    them is unpinned in the other's deployment, where the marketplace has no digest to
+    rewrite the render to. A chart no listing installs at all is unpinned outright:
+    publish-charts.yml publishes it and it is installable from the chart repository on its
+    own, with nothing above it to supply what it left out.
+    """
+    unpinned = f"{reference.name} is first-party and declares no digest"
+    if not installers:
+        return Verdict(pin, "FAIL", detail=f"{unpinned}, and no listing installs chart {pin.chart} to declare one")
+    undeclared = [installer for installer in installers if reference.name not in installer.declared]
+    if undeclared:
+        return Verdict(
+            pin,
+            "FAIL",
+            detail=f"{unpinned}, and neither does {', '.join(installer.where for installer in undeclared)}",
+        )
+    return Verdict(
+        pin,
+        "listing-pinned",
+        detail=PINNED_BY + ", ".join(installer.where for installer in installers),
+    )
+
+
+def verify_pin(pin: Pin, verifier: Verifier, installers: list[Installer]) -> Verdict:
     reference = pin.reference
 
     # 1. The pin is a digest at all.
     if not pin.digest:
+        # A chart naming neither a digest nor a tag is not an image left unpinned: it is a
+        # chart leaving the pin to its listing (ADR-007 item 4 in `cohort-agent`). The
+        # listing declares the digests, the marketplace rewrites the rendered spec to
+        # them, and the chart fails a render that has neither rather than defaulting to a
+        # version nobody named. A tag here is the other thing entirely — a version this
+        # chart does name, and the one it would pull — so it keeps failing below. So does
+        # a bare string: `image: ghcr.io/super-protocol/…/node` renders as those bytes and
+        # pulls `:latest`, with no template in the path to notice what is missing.
+        if pin.chart and pin.composed and not pin.tag:
+            placeholder = Reference(pin.registry, pin.repository, PLACEHOLDER_DIGEST)
+            if placeholder.first_party:
+                return verify_listing_pinned(pin, placeholder, installers)
         if not pin.declares_digest:
             # A vendored subchart naming its own image by tag is the vendor's
             # contract and the listing rewrites it; ours are never left that way.
@@ -577,8 +688,9 @@ def verify(root: Path, verifier: Verifier) -> tuple[list[tuple[Bundle, list[Verd
     results = []
     failures: list[str] = []
 
-    for bundle in bundles(root):
-        verdicts = [verify_pin(pin, verifier) for pin in bundle.pins]
+    catalog = read_catalog(root)
+    for bundle in catalog.bundles:
+        verdicts = [verify_pin(pin, verifier, catalog.installers.get(pin.chart, [])) for pin in bundle.pins]
         results.append((bundle, verdicts))
 
         for verdict in verdicts:
@@ -604,7 +716,7 @@ def verify(root: Path, verifier: Verifier) -> tuple[list[tuple[Bundle, list[Verd
 # Reporting
 # --------------------------------------------------------------------------- #
 
-SYMBOL = {"ok": "ok  ", "third-party": "--  ", "FAIL": "FAIL"}
+SYMBOL = {"ok": "ok  ", "listing-pinned": "→   ", "third-party": "--  ", "FAIL": "FAIL"}
 
 
 def signer(verdict: Verdict) -> str:
@@ -614,10 +726,11 @@ def signer(verdict: Verdict) -> str:
 def report(results: list[tuple[Bundle, list[Verdict]]], failures: list[str]) -> str:
     """The verdict in Markdown, for the job summary.
 
-    Three sections rather than one table of everything: the failures, then what was
-    attested, then what was not. A reviewer's question is "which revision is this
-    train, and did anything go unvouched for" — and a flat table where six attested
-    pins sit among fifty third-party rows answers it by making them look alike.
+    Sections rather than one table of everything: the failures, then what was attested,
+    then the chart pins their listing carries, then what was not attested at all. A
+    reviewer's question is "which revision is this train, and did anything go unvouched
+    for" — and a flat table where six attested pins sit among fifty third-party rows
+    answers it by making them look alike.
     """
     lines = ["## Image pin provenance", ""]
 
@@ -650,9 +763,32 @@ def report(results: list[tuple[Bundle, list[Verdict]]], failures: list[str]) -> 
     if not attested:
         lines += ["None.", ""]
 
+    deferred = sorted(
+        {
+            (verdict.pin.where, verdict.pin.name, verdict.detail.removeprefix(PINNED_BY))
+            for _, verdicts in results
+            for verdict in verdicts
+            if verdict.status == "listing-pinned"
+        }
+    )
+    if deferred:
+        # Its own heading rather than a row among the attested ones: these pins are not
+        # attested here and saying so is the point. The listing that carries the digest is
+        # named, because the next question is "then where is it pinned" and the answer is
+        # a file and a key path away.
+        lines += [
+            "### Pinned by the listing — first-party chart pins the listing declares and this gate traces there",
+            "",
+            "| Pinned at | Image | Declared by |",
+            "| --- | --- | --- |",
+        ]
+        for where, name, by in deferred:
+            lines.append(f"| `{where}` | `{name}` | `{by}` |")
+        lines.append("")
+
     unattested = sorted(
         {
-            (f"{verdict.pin.registry}/{verdict.pin.repository}", verdict.pin.digest, verdict.detail)
+            (verdict.pin.name, verdict.pin.digest, verdict.detail)
             for _, verdicts in results
             for verdict in verdicts
             if verdict.status == "third-party"
@@ -680,7 +816,7 @@ def print_console(results: list[tuple[Bundle, list[Verdict]]], failures: list[st
         print(f"\n{bundle.kind} {bundle.name}")
         for verdict in verdicts:
             pin = verdict.pin
-            reference = f"{pin.registry}/{pin.repository}@{pin.digest or '(no digest)'}"
+            reference = f"{pin.name}@{pin.digest or '(no digest)'}"
             if verdict.status == "third-party":
                 # One line: the gate's statement about these is that it has none.
                 print(f"  {SYMBOL[verdict.status]} {reference}")
