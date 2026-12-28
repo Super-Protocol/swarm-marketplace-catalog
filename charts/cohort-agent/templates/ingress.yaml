@@ -1,0 +1,78 @@
+{{- if .Values.ingress.enabled }}
+{{/*
+The node's whole public surface, on one hostname.
+
+Everything the gate serves is reachable unauthenticated, and that is the design
+rather than an omission: `/.well-known/swarm-evidence` is the platform's and is
+answered in front of this, `/.well-known/cohort-agent/identity.json` and
+`/.well-known/agent-card.json` are what a caller has to be able to read *before*
+it trusts anything here, and `/a2a/handshake/*` is what establishes who a caller
+is. Past that point `/a2a` carries the session the handshake handed out and the
+gate refuses everything else, so there is nothing an auth proxy in front of this
+could usefully check and a redirect from one would read as an attestation
+failure (architecture 2.4). If a deployment ever puts a proxy here, the
+`/.well-known/` paths and the handshake must be excluded from it.
+
+`node`'s own surface is not here, and must never be: `/internal/*` — the
+identity document, the exchange decision and `handshake/initiate` — is reachable
+on loopback inside the Pod and from nowhere on the network.
+*/}}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "cohort-agent.fullname" . }}
+  labels:
+    {{- include "cohort-agent.labels" . | nindent 4 }}
+  annotations:
+    # The hostname is the one thing that differs between two deployments of this
+    # version, and a digest that varied with it would be a digest nobody else
+    # could ever match (ADR-007 item 6).
+    {{- $hosts := list "/spec/rules/0/host" }}
+    {{- if .Values.dashboard.enabled }}{{ $hosts = append $hosts "/spec/rules/1/host" }}{{ end }}
+    {{- if .Values.ingress.tls.enabled }}{{ $hosts = append $hosts "/spec/tls/0/hosts/0" }}{{ end }}
+    {{- if and .Values.ingress.tls.enabled .Values.dashboard.enabled }}{{ $hosts = append $hosts "/spec/tls/0/hosts/1" }}{{ end }}
+    swarm.io/exclude-evidence-fields: {{ join "," $hosts | quote }}
+    {{- with .Values.ingress.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- if .Values.ingress.tls.enabled }}
+  tls:
+    - hosts:
+        - {{ .Values.hostname | quote }}
+        {{- if .Values.dashboard.enabled }}
+        - {{ required "dashboard.hostname is required when dashboard.enabled is" .Values.dashboard.hostname | quote }}
+        {{- end }}
+      secretName: {{ required "ingress.tls.secretName must be set when ingress.tls.enabled is" .Values.ingress.tls.secretName | quote }}
+  {{- end }}
+  rules:
+    - host: {{ required "hostname is required" .Values.hostname | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "cohort-agent.fullname" . }}
+                port:
+                  number: {{ .Values.service.port }}
+    {{- if .Values.dashboard.enabled }}
+{{- /*
+    The dashboard on its own hostname. It serves one read-only page and the
+    stream behind it; nothing here is part of the protocol surface above, and
+    keeping the two apart is what lets a recording be filmed without putting a
+    screen in front of the handshake.
+*/}}
+    - host: {{ required "dashboard.hostname is required when dashboard.enabled is" .Values.dashboard.hostname | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "cohort-agent.fullname" . }}
+                port:
+                  number: {{ .Values.ports.dashboard }}
+    {{- end }}
+{{- end }}

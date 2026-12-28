@@ -1,0 +1,416 @@
+apiVersion: swarm.cloud/v1alpha1
+kind: AppDefinition
+
+metadata:
+  name: cohort-agent
+  title: Cohort Agent
+  # One paragraph, no blank lines: the card renders no markdown, and every other
+  # listing in the catalog is a single flow of text. What it has to get across is
+  # the one thing that makes this application different from an API with a
+  # bearer token — the refusal — and the one thing an operator has to have ready
+  # before the form is worth opening, which is the signed pack.
+  description: >-
+    A node that lets one organization's agent work with another's data without either side
+    handing over the data or the question. Before anything is answered, the two nodes attest each
+    other: each reads the other's signed Deployment Evidence, checks it is hardware-bound to a
+    confidential environment its own privacy officer pinned, and compares the code digest against
+    the list of versions that officer approved. A peer whose evidence does not match is refused at
+    the gate, by name and by reason, before a single record is read. What crosses afterwards is
+    not records: the overlap between two cohorts is computed as a private set intersection, so
+    neither side learns the other's identifiers, and what leaves the boundary is a typed message
+    a Cedar policy admitted, rounded, and suppressed below the minimum sample size the officer
+    set. Every decision — the attestation, the policy evaluation, the intersection, the egress —
+    is written as a signed OpenTelemetry receipt that the `cohort-agent verify` CLI replays
+    against the evidence afterwards, so the claim is checkable rather than asserted. Everything
+    that makes a deployment this organization — its role, the clouds it trusts, the digests it
+    approves, its policy set, its dataset and its model endpoint — arrives as one document signed
+    by its privacy officer, and nothing in this form is a question about any of it. The node
+    refuses to start on a pack signed by somebody else or edited after signing; there is no
+    degraded mode.
+  version: "0.1.6"
+  category: ai-agents
+  sourceRepo: https://github.com/Super-Protocol/cohort-agent
+  license: Apache-2.0
+  tags:
+    - agents
+    - a2a
+    - mcp
+    - attestation
+    - peer-attestation
+    - cedar
+    - private-set-intersection
+    - spiffe
+    - opentelemetry
+    - confidential-computing
+
+ui:
+  sections:
+    # Two hostnames and one document. Nothing else is asked, and that is the
+    # design rather than terseness: a question about the role, the policy bundle
+    # or the trust roots would be a question whose answer the privacy officer
+    # already signed, and a second copy of a signed answer is a way for the two
+    # to disagree (ADR-007 item 6).
+    - id: access
+      title: Access
+      description: >-
+        The two addresses this deployment answers on. The first is the node itself: its Deployment
+        Evidence is published there, every handshake proof a peer checks is bound to it, and it is
+        the node's SPIFFE trust domain — so it is named in other organizations' packs and cannot be
+        changed afterwards. The second serves the read-only board, on a host of its own so that
+        nothing about a screen sits in front of the handshake.
+      fields:
+        - parameterId: hostname
+          widget: hostname
+        - parameterId: dashboardHostname
+          widget: hostname
+
+    - id: organization
+      title: Organization
+      description: >-
+        The one document that makes this deployment yours. Produced and signed by your privacy
+        officer, not by this form.
+      fields:
+        - parameterId: organizationPack
+          widget: textarea
+
+    - id: board
+      title: Board
+      description: >-
+        Optional. Which other organizations' public status pages the board reads, and the order
+        the cards appear in. Left empty, the board shows this node alone. These are the only
+        addresses the screen reaches over the network — it reads its own node and gate over
+        loopback — and they reach the containers through a ConfigMap excluded from the evidence,
+        so naming a peer here does not change what this deployment attests to.
+      fields:
+        - parameterId: boardPeerStatusUrls
+          widget: textarea
+        - parameterId: boardOrder
+          widget: text
+
+parameters:
+  - id: hostname
+    type: string
+    title: Node hostname
+    description: >-
+      Where this node answers. Its Deployment Evidence is published here, every handshake proof is
+      bound to it, and it is the node's SPIFFE trust domain. Immutable, because peers' packs name
+      it: a rename puts this node outside the trust domain every one of them pinned, and each of
+      them has to be re-signed before it is reachable again.
+    required: true
+    immutable: true
+    validation:
+      pattern: "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"
+
+  - id: dashboardHostname
+    type: string
+    title: Board hostname
+    description: >-
+      Where the read-only board is served. Its own host, never a path under the node's: everything
+      on the node's hostname is protocol surface a peer reads before it trusts anything, and a
+      screen does not belong in it. Serve it to the right people. Immutable for the same reason as
+      the node's hostname — both live in this deployment's one Ingress.
+    required: true
+    immutable: true
+    validation:
+      pattern: "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"
+
+  - id: organizationPack
+    type: string
+    title: Organization pack
+    description: >-
+      The signed pack, as JSON. It carries the role, the cloud roots this organization pins with
+      their cached collateral, the peer hostnames and the code digests its officer approved, this
+      node's own expected evidence digest, the dataset the records server serves, the study brief
+      or the model endpoint, the officer's public key, the officer's signature over all of that —
+      beside it, in `credentials`, the Router API key, which this deployment reads and no signature
+      covers — and, under `policies`, the files of the policy set the same officer signed. The
+      node refuses to start on a pack whose trust section is unsigned, signed by another officer or
+      edited after signing, and on a policy set whose files do not match the manifest the officer
+      approved. Produce it with `cohort-agent policy pack`; it is sealed for this deployment's
+      confidential environment and never leaves it. Blank on a reconfigure means keep the one that
+      is there.
+    required: true
+    sensitive: true
+
+  - id: boardPeerStatusUrls
+    type: string
+    title: Peer status pages
+    description: >-
+      Comma-separated, each the public status page of another organization on the board
+      (`https://<peer>/public/status`). Empty is a board showing this node alone. Nothing here is
+      trusted: a status page is a screen's input, and what a peer is allowed to do is decided by
+      the handshake against the pack above.
+    required: false
+    default: ""
+
+  - id: boardOrder
+    type: string
+    title: Card order
+    description: >-
+      Comma-separated hostnames, in the order the cards should appear. Empty leaves the board to
+      order them itself.
+    required: false
+    default: ""
+
+resources:
+  # The cluster space is created with this quota and it has to cover every
+  # container's limit at once, or the heaviest pod is evicted and the hostname
+  # reads as a broken application. One Pod, four containers: gate 250m/512Mi,
+  # node 500m/1Gi, records-mcp 100m/256Mi, dashboard 250m/512Mi — 1100m and
+  # 2304Mi, with the rest of each figure as headroom for the sidecars the cloud
+  # adds and the receipts emptyDir.
+  #
+  # `maxPod` is deliberately not declared. It exists so a cloud does not have to
+  # find one node as large as the whole quota for an application that spreads
+  # over several pods; this one has exactly one pod, so `min` already is the
+  # heaviest pod and the fallback is the right answer rather than a missing one.
+  min:
+    cpu: "2"
+    memory: "3Gi"
+    storage: "2Gi"
+  recommended:
+    cpu: "2"
+    memory: "4Gi"
+    storage: "4Gi"
+
+components:
+  # ---------------------------------------------------------------------------
+  # One component, one chart, one Pod. The gate, the node, the records server and
+  # the board are separate images because the gate's surface and the records
+  # server's isolation are easier to review apart than together, but they are one
+  # workload: the node binds 127.0.0.1 and has no Service, which is what makes
+  # "the gate is the only way in" a boundary rather than a convention.
+  # ---------------------------------------------------------------------------
+  - name: cohort-agent
+    source:
+      type: helm
+      repoUrl: https://super-protocol.github.io/swarm-marketplace-catalog/charts
+      chart: cohort-agent
+      version: "0.1.1"
+    # Built from `main` at 9494f8d18515704bec670e0a1ade7389a8fab47a by the Images
+    # workflow, run 52345056342, and copied from the digest table that run
+    # printed (ADR-007 item 4) rather than read back from a local pull — a
+    # digest resolved on a developer's machine is a digest of whatever that
+    # machine had.
+    #
+    # That commit is `main` after SUP-1298 (`9494f8d`), and that commit is why
+    # this version exists: a node on 0.1.5's pin archives nothing from its policy
+    # set, because `recordPolicySet` listed the directory with `withFileTypes`
+    # and copied only the entries `Dirent.isFile()` agreed to — and the chart
+    # mounts the set from a Secret, whose entries are symlinks into `..data/`.
+    # Every node of SUP-1297's five-host session published an empty policy
+    # archive, so `verify` could replay no Cedar decision of any node and the
+    # report stopped at INCOMPLETE. SUP-108 forbids changing a published version
+    # in place, so the fix is a version rather than an edit.
+    #
+    # All four digests moved and only one of them for a reason in the source.
+    # That was confirmed rather than assumed, and not from the digest table —
+    # `listing/` is in `.dockerignore` but `apps/node/` is not, and every
+    # Dockerfile here starts from `COPY . .`, so a change under `apps/node`
+    # busts the build cache of all five images and a table alone cannot tell a
+    # rebuild from a change. What settles it is the pushed manifests: of the
+    # layers whose blob digest differs from 0.1.5's, unpacked and compared entry
+    # by entry, `gate` and `records-mcp` differ in exactly two pnpm bookkeeping
+    # files whose own difference is one timestamp each; `dashboard` differs in
+    # the Next.js `BUILD_ID`, which is a fresh random string per build, and the
+    # ten manifests and prerendered pages that embed it; and `node` differs in
+    # `session-bundle.service.ts`, its new spec, their compiled output and the
+    # tsbuildinfo — SUP-1298 and nothing else. An image build here is not
+    # reproducible to the byte, which is the whole reason a digest is copied from
+    # the run that pushed it and never recomputed.
+    #
+    # Pinned by digest and not by `:main-<sha>`, and not as a formality: a tag is
+    # a name a registry may point anywhere, so a moving tag leaves these
+    # manifests — and the evidence digest computed over them — unchanged while
+    # the software behind them is replaced. That is the one thing the attestation
+    # exists to make impossible.
+    #
+    # `verify` is built by the same workflow and is not here: it is a CLI a
+    # sceptic runs over a receipt bundle on their own machine, not a container
+    # this deployment runs.
+    images:
+      - name: ghcr.io/super-protocol/cohort-agent/gate
+        digest: sha256:74afb0f2318fd061993f21acb331c0ec60788d2ac01612db4949793459735e1f
+      - name: ghcr.io/super-protocol/cohort-agent/node
+        digest: sha256:a53c805d8215a5ceb5927d5bcbfe6bfedc0f2427508c28684565557f502555ad
+      - name: ghcr.io/super-protocol/cohort-agent/records-mcp
+        digest: sha256:203bc6ac437e5a1dee5d8dd1817621b0b49abe5afc152ca4ae1dbdb40ad04118
+      - name: ghcr.io/super-protocol/cohort-agent/dashboard
+        digest: sha256:a2eb7bb27cfa1518cb30258600570d649901da09f40586a727c24e8982cb3862
+    deployment:
+      values:
+        base:
+          hostname: "{{ params.hostname }}"
+          organizationPack: "{{ params.organizationPack }}"
+          # The session every node of one cohort files its receipts under, and the
+          # key `verify --from <hostnames>` merges their parts by (ADR-006 item 5).
+          #
+          # It has to be one string for every deployment that takes part, and the
+          # listing version is the only place that can say so: the node falls back
+          # to `s-<organization>` when nothing sets it
+          # (`apps/node/src/config/node-config.ts`), which gives five organizations
+          # five sessions, and `verify` resolves the id from the first host it is
+          # given and then reads `…/receipts/<that id>/manifest.json` from the
+          # rest — four 404s and a bundle of one node, whose own Deployment
+          # Evidence and policy set travel in the parts that did not arrive. That
+          # is measured, not predicted (SUP-1293).
+          #
+          # It cannot be a parameter for the same reason `dashboard.enabled` is
+          # not one: it is rendered into the Pod spec, so a deployment that
+          # carries a different answer attests to a different digest, and one
+          # listing version would stop meaning one measured number (ADR-007 item
+          # 6). A constant is also what makes the merge possible between
+          # organizations that share no channel to agree a value on — including
+          # the Lab C version, which must serve its part of the same session or
+          # the bundle that proves it was refused is missing the node that was
+          # refused.
+          sessionId: s-cohort
+          dashboard:
+            # Fixed, never a parameter. The board is a container in the Pod and a
+            # second host in the Ingress, so a deployment that serves one renders
+            # different manifests from a deployment that does not — two evidence
+            # digests for one listing version, which is the one property this
+            # listing's `expectedDigest` depends on. A switch here would make the
+            # number unpublishable (chart README, "Why two deployments render the
+            # same manifests").
+            enabled: true
+            hostname: "{{ params.dashboardHostname }}"
+            # The chart takes these as lists and writes them into the public
+            # ConfigMap comma-joined, which is also how the board reads them back.
+            # A one-element list holding the operator's comma-separated answer is
+            # therefore exactly what a longer list would have produced, and the
+            # platform has no list widget that takes free-form text. An empty
+            # answer joins to an empty string, which is a board with no peers.
+            peerStatusUrls:
+              - "{{ params.boardPeerStatusUrls }}"
+            boardOrder:
+              - "{{ params.boardOrder }}"
+            # 250 ms rather than the chart's 1000 ms. The state the exchange scene
+            # is about — the PSI panel reading `Running` — was on screen for 913 ms
+            # on the recording clouds and was missed entirely by the run before it,
+            # so at the default poll it is a coin flip (SUP-1252's dry run). This
+            # is in the Pod spec too, so it is the same kind of decision as
+            # `sessionId` above and belongs in the same measured version.
+            pollIntervalMs: 250
+          images:
+            gate:
+              repository: ghcr.io/super-protocol/cohort-agent/gate
+              digest: sha256:74afb0f2318fd061993f21acb331c0ec60788d2ac01612db4949793459735e1f
+            node:
+              repository: ghcr.io/super-protocol/cohort-agent/node
+              digest: sha256:a53c805d8215a5ceb5927d5bcbfe6bfedc0f2427508c28684565557f502555ad
+            recordsMcp:
+              repository: ghcr.io/super-protocol/cohort-agent/records-mcp
+              digest: sha256:203bc6ac437e5a1dee5d8dd1817621b0b49abe5afc152ca4ae1dbdb40ad04118
+            dashboard:
+              repository: ghcr.io/super-protocol/cohort-agent/dashboard
+              digest: sha256:a2eb7bb27cfa1518cb30258600570d649901da09f40586a727c24e8982cb3862
+
+outputs:
+  - id: identityDocument
+    title: Identity document
+    type: url
+    value: "https://{{ params.hostname }}/.well-known/cohort-agent/identity.json"
+
+  - id: agentCard
+    title: Agent Card
+    type: url
+    value: "https://{{ params.hostname }}/.well-known/agent-card.json"
+
+  - id: evidence
+    title: Deployment Evidence
+    type: url
+    value: "https://{{ params.hostname }}/.well-known/swarm-evidence"
+
+  - id: board
+    title: Board
+    type: url
+    value: "https://{{ params.dashboardHostname }}"
+
+  - id: peerSetup
+    title: Give this node to a peer
+    type: string
+    value: "A peer admits this node by its hostname and its code digest, not by a credential: add {{ params.hostname }} to that organization's pack as a peer, and the digest its Deployment Evidence publishes to that pack's approved digests. Read the digest from the deployment's Evidence page above — it is the same number for every deployment of this listing version, which is what makes approving a version possible at all. Nothing is exchanged in the other direction: this node admits that one from its own pack, signed by its own officer."
+
+  - id: unauthenticatedSurface
+    title: What this deployment serves without authentication
+    type: string
+    value: "The identity document, the Agent Card and the two handshake endpoints on {{ params.hostname }} are open on purpose: they are what a caller has to be able to read before it trusts anything here. /a2a is refused without the session a completed handshake hands out, and the node, the records server and their internal endpoints are bound to loopback with no Service and no container port. If you put an auth proxy in front of this hostname, exclude /.well-known/ and /a2a/handshake/ from it — a redirect on the identity path reads to a peer as an attestation failure."
+
+evidence:
+  # ---------------------------------------------------------------------------
+  # Measured, not derived — three real deployments of `0.1.6-rc.1`, which renders
+  # exactly what this version renders, on 2026-12-28:
+  #
+  #   Pharma        `cohort-rec-a`, deployment 5aa6f190-bdd4-44d7-878a-49253c3ad3ff
+  #   Clinic        `cohort-rec-b`, deployment 6d30aa82-0b80-4150-9897-0c4c17312d91
+  #   Laboratory A  `cohort-rec-b`, deployment 78a38d60-dcf0-4503-bd97-174dd6438ca3
+  #
+  # Three organizations, two clouds, three namespaces, three pairs of hostnames,
+  # three officer keys, three signed packs and three policy sets — and the
+  # published snapshots are **byte-identical**: 9 resources, 9,976 bytes, and the
+  # same number on all three. Read from the cloud
+  # (`GET …/deployments/<id>/evidence`), not from the marketplace's pre-apply
+  # render, which is a different number and the reason this comment names its
+  # source (SUP-1269).
+  #
+  # Then every one of the three had its whole organization pack and policy set
+  # re-signed with the number below and swapped in — `unpublish → reconfigure →
+  # publish`, which re-renders the manifests — and the digest did not move. That
+  # is the Secret placement `exclude` rests on, witnessed rather than argued: what
+  # makes a deployment one organization rather than another is in Secrets, whose
+  # data the snapshot does not carry. This measurement puts more in them than any
+  # before it — the Clinic's pack carries a real Confidential Router endpoint and,
+  # in `credentials`, its key — and the number is still the same on all three.
+  #
+  # 0.1.5 measured `4419bae1…` over the same nine resources and the same 9,976
+  # bytes. Not one byte of the render changed and the number did anyway, because
+  # four image digests did: `node` carries SUP-1298, and `gate`, `records-mcp`
+  # and `dashboard` were rebuilt from unchanged source (see the pin comment
+  # above, which says how that was checked). That is the whole difference between
+  # 0.1.5 and this version, and it is why a version rather than an edit: 0.1.5's
+  # node archives nothing from a Secret-mounted policy set, so the session it
+  # publishes cannot have a single Cedar decision replayed against it (SUP-1298).
+  #
+  # What it costs to keep true: any change to the chart, to a pinned image, or to
+  # what the values render re-measures this. It is declared on 0.1.6 rather than
+  # on the `0.1.6-rc.1` that was measured because the marketplace leaves an
+  # already-published version alone, so a number added in place would never reach
+  # it (SUP-108) — and a prerelease label rather than a patch bump because the
+  # recorded session and the public catalog have to ship ONE version. The render
+  # is identical: same chart 0.1.1, same four image digests, same values.
+  expectedDigest: "6aebb6db0e35dc152260b0ec98f84ca3d4bce68ee2e7171796c2527d821ba7b5"
+  # ---------------------------------------------------------------------------
+  # The exclusions are a property of the chart rather than of the measurement:
+  # they name the fields that carry the hostnames the operator chose, which is
+  # everything that differs between two deployments of this version outside the
+  # Secrets. The chart carries each of them as a `swarm.io/exclude-evidence-fields`
+  # annotation on the object that holds it; they are repeated here because this is
+  # what the marketplace reads to show them beside the digest, and a digest
+  # displayed next to "no exclusions" answers the only question worth asking about
+  # it wrongly.
+  #
+  # The object names are `<app>-<component>-…`, which is what the release name
+  # makes them: the marketplace names a component's Helm release
+  # `<app name>-<component name>`, so this chart's `fullname` is
+  # `cohort-agent-cohort-agent`. Taken from the published snapshot above rather
+  # than from a local render under a guessed release name — the first draft of
+  # this block guessed `cohort-agent` and would have matched nothing, which is a
+  # mistake no render and no schema can catch.
+  exclude:
+    # The two hostnames the operator chose, which is everything that differs
+    # between two deployments of this version outside the Secrets. Rule 0 is the
+    # node, rule 1 the board; the chart carries the same pointers as a
+    # `swarm.io/exclude-evidence-fields` annotation on the Ingress itself.
+    - match: { kind: Ingress, name: cohort-agent-cohort-agent }
+      fields:
+        - "/spec/rules/0/host"
+        - "/spec/rules/1/host"
+    # The one place outside the Ingress where a per-organization value reaches a
+    # manifest: the containers read the hostname, the board's peers and the card
+    # order from here rather than from their own env, so that there is one
+    # pointer to exclude instead of an index per container that moves the next
+    # time an entry is added.
+    - match: { kind: ConfigMap, name: cohort-agent-cohort-agent-public }
+      fields:
+        - "/data"

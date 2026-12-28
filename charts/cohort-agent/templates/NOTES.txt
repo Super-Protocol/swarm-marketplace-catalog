@@ -1,0 +1,15 @@
+{{ .Chart.Name }} {{ .Chart.Version }} — one Cohort Agent node for {{ .Values.hostname }}.
+
+What a peer reads before it trusts this node, both unauthenticated by design:
+
+  https://{{ .Values.hostname }}/.well-known/cohort-agent/identity.json
+  https://{{ .Values.hostname }}/.well-known/agent-card.json
+
+and what the platform publishes beside them:
+
+  https://{{ .Values.hostname }}/.well-known/swarm-evidence
+
+The node refuses to start on a pack whose trust section is unsigned, signed by
+another officer or edited after signing, and on a policy set whose files do not
+match the manifest the officer approved. There is no degraded mode: if the Pod
+does not become ready, read `kubectl logs` for the name of the value it rejected.
