@@ -82,3 +82,8 @@ vuln-analysis-stack	confidential-vulnerability-analysis
 clinical-doc-engine	swarm-model-server		
 clinical-doc-stack	confidential-clinical-documentation		
 clinical-doc-stack-bound	confidential-clinical-documentation		
+# Cohort Agent (SUP-1291). One shape, because the listing has one: the board is
+# fixed on and the session is a constant, so every deployment of a version renders
+# the same manifests. Rendered under the release name the marketplace gives it —
+# see the note beside `release_for` above.
+cohort-agent-listing	cohort-agent		

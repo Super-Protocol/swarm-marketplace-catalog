@@ -1,0 +1,137 @@
+# A Cohort Agent node. Two deployments of this chart differ in their hostname and
+# in the contents of one Secret, and in nothing else — that is what lets one
+# listing version have one evidence digest (ADR-007 item 6).
+
+# The evidence hostname: the host this node's Deployment Evidence is published
+# on, the `calleeHost` every handshake proof is bound to, and the node's SPIFFE
+# trust domain. Required; nothing here guesses it.
+#
+# It reaches the containers through a ConfigMap whose `/data` is excluded from
+# the evidence, so the Deployment spec itself carries no hostname at all.
+hostname: ""
+
+# The signed organization pack (ADR-007 item 6): role, pinned roots with their
+# cached collateral, approved peer digests, this node's own evidence digest, the
+# officer's public key and the officer's signature over all of it — plus, under
+# `policies`, the files of the policy set that signature's officer also signed.
+#
+# One sensitive parameter, one Secret, one signature. Set it to the pack JSON as
+# a string; the chart writes those bytes unaltered and never re-serialises them.
+organizationPack: ""
+
+# When set, the only privacy officer whose signature this node accepts. Leave
+# empty to accept the officer the pack itself names, which is the same key —
+# pinning it here is belt and braces for an operator who wants the node to refuse
+# a pack that was re-signed by somebody else.
+officerKid: ""
+
+# This node's instance label inside its organization, and the session the
+# receipts are filed under. Both are part of the rendered spec and therefore of
+# the digest, so they are deliberately not per-deployment knobs: leave them.
+instance: i-01
+sessionId: ""
+
+images:
+  # Every image is declared by digest in the listing and the marketplace rewrites
+  # the rendered spec to it, so `digest` is what a real deployment runs and `tag`
+  # is only for a local render.
+  gate:
+    repository: ghcr.io/super-protocol/cohort-agent/gate
+    tag: ""
+    digest: ""
+  node:
+    repository: ghcr.io/super-protocol/cohort-agent/node
+    tag: ""
+    digest: ""
+  recordsMcp:
+    repository: ghcr.io/super-protocol/cohort-agent/records-mcp
+    tag: ""
+    digest: ""
+  dashboard:
+    repository: ghcr.io/super-protocol/cohort-agent/dashboard
+    tag: ""
+    digest: ""
+  pullPolicy: IfNotPresent
+
+# Until the GHCR packages go public with the repository (SUP-1260), a deployment
+# needs a pull secret, and it is outside the listing on purpose (ADR-007 item 4).
+# Set `dockerconfigjson` to render one, or `name` to use one that already exists.
+imagePullSecret:
+  dockerconfigjson: ""
+  name: ""
+
+ports:
+  gate: 8080
+  node: 8081
+  recordsMcp: 8082
+  dashboard: 3000
+
+# The demo dashboard (SUP-1249, ADR-009): a read-only screen of this node's own
+# session, served for this organization.
+#
+# Off by default, and that is a decision rather than caution: enabling it puts a
+# container in the Pod, so it changes the Deployment spec and therefore this
+# listing version's evidence digest. A deployment that turns it on is a different
+# measured version from one that does not, and the listing has to say which.
+dashboard:
+  enabled: false
+  # The hostname the dashboard is served on. Its own, never a path under the
+  # gate's: everything on the gate's hostname is protocol surface that a peer
+  # reads before it trusts anything, and a screen does not belong in it.
+  hostname: ""
+  # Public status pages of the other organizations on the board, as full URLs.
+  # The dashboard reads its own node and its own gate over localhost; these are
+  # the only addresses it reaches over the network.
+  peerStatusUrls: []
+  # Hostnames in the order the organizations should appear on screen, for the one
+  # frame where two cards sit side by side.
+  boardOrder: []
+  # How often the board is read, and when a node counts as unreachable.
+  pollIntervalMs: 1000
+  requestTimeoutMs: 2000
+
+ingress:
+  enabled: true
+  # Without this the Ingress is created, the cloud registers the hostname and
+  # writes its DNS, and nothing serves it.
+  className: nginx
+  annotations: {}
+  tls:
+    enabled: false
+    secretName: ""
+
+# `node` and `records-mcp` listen on localhost, so only the gate's port is here.
+service:
+  type: ClusterIP
+  port: 8080
+
+# Request equals limit for every container, and neither is below 100m / 128Mi.
+# That is not a style: a cluster space is created with a LimitRange whose
+# `maxLimitRequestRatio` is 1 and whose floor is 100m / 128Mi, so a container
+# that asks for less than its limit is refused **at admission** — the Pod is
+# never created, the ReplicaSet reports `FailedCreate`, and what an operator sees
+# is a hostname answering 503. Measured on `cohort-dev` on 2026-12-27, which is
+# how the first render of this chart was found to be inadmissible.
+resources:
+  gate:
+    requests: { cpu: 250m, memory: 512Mi }
+    limits: { cpu: 250m, memory: 512Mi }
+  node:
+    requests: { cpu: 500m, memory: 1Gi }
+    limits: { cpu: 500m, memory: 1Gi }
+  recordsMcp:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { cpu: 100m, memory: 256Mi }
+  dashboard:
+    requests: { cpu: 250m, memory: 512Mi }
+    limits: { cpu: 250m, memory: 512Mi }
+
+# The session's receipt store (ADR-006). An emptyDir today: a receipt bundle is
+# published, not kept, and a node that restarts starts a new session anyway.
+receipts:
+  sizeLimit: 512Mi
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

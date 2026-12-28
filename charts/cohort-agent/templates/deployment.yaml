@@ -1,0 +1,286 @@
+{{/*
+One Pod with three containers (architecture 1.1):
+
+  gate        the only thing on the network. Serves the two unauthenticated
+              discovery documents and the handshake, and forwards an admitted
+              session to `node` over loopback.
+  node        the keys, the boundary engine, the egress gateway and the receipts.
+              Binds 127.0.0.1, so the gate is the only thing that can reach it.
+  records-mcp the MCP server over the organization's own records. Inert where the
+              pack carries no dataset pointer; its tools are SUP-1248.
+
+They share a network namespace, which is what makes "localhost only" a boundary
+rather than a convention: there is no Service and no NetworkPolicy to get wrong.
+
+`replicas: 1` is not a placeholder. The node's identity keys are generated inside
+the process and are non-extractable, so a second replica would publish a second
+set of keys on one hostname and every second handshake would verify a document
+the first replica cannot sign with.
+*/}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "cohort-agent.fullname" . }}
+  labels:
+    {{- include "cohort-agent.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    # One hostname, one identity document, one set of keys: a rolling update
+    # would briefly publish the old replica's keys for the new replica's
+    # evidence.
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "cohort-agent.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "cohort-agent.labels" . | nindent 8 }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- if or .Values.imagePullSecret.dockerconfigjson .Values.imagePullSecret.name }}
+      imagePullSecrets:
+        - name: {{ include "cohort-agent.pullSecretName" . }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: gate
+          image: {{ include "cohort-agent.image" (dict "image" .Values.images.gate "key" "gate") }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          securityContext:
+            {{- include "cohort-agent.containerSecurityContext" . | nindent 12 }}
+          env:
+            - name: GATE_PORT
+              value: {{ .Values.ports.gate | quote }}
+            - name: COHORT_HOSTNAME
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "cohort-agent.publicConfigName" . }}
+                  key: hostname
+            - name: COHORT_PACK_FILE
+              value: /etc/cohort/pack/pack.json
+            - name: COHORT_NODE_URL
+              value: http://127.0.0.1:{{ .Values.ports.node }}
+            {{- with .Values.officerKid }}
+            - name: COHORT_OFFICER_KID
+              value: {{ . | quote }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.ports.gate }}
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          volumeMounts:
+            - name: pack
+              mountPath: /etc/cohort/pack
+              readOnly: true
+          resources:
+            {{- toYaml .Values.resources.gate | nindent 12 }}
+        - name: node
+          image: {{ include "cohort-agent.image" (dict "image" .Values.images.node "key" "node") }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          securityContext:
+            {{- include "cohort-agent.containerSecurityContext" . | nindent 12 }}
+          env:
+            - name: NODE_PORT
+              value: {{ .Values.ports.node | quote }}
+            - name: COHORT_HOSTNAME
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "cohort-agent.publicConfigName" . }}
+                  key: hostname
+            - name: COHORT_PACK_FILE
+              value: /etc/cohort/pack/pack.json
+            # The same corpus root `records-mcp` gets. `node` reads a laboratory's identifier
+            # set out of it, which MCP does not serve (SUP-1246); which directory is this
+            # organization's is the pack's `datasetId` and not a chart value.
+            - name: COHORT_DATA_ROOT
+              value: /app/data/synthetic
+            - name: COHORT_POLICY_DIR
+              value: /etc/cohort/policies
+            - name: COHORT_RECEIPTS_DIR
+              value: /var/lib/cohort/receipts
+            # Where the records server answers, inside this Pod. The same value in
+            # every deployment: which dataset it serves is the pack's `datasetId`,
+            # and a deployment with no pointer answers "no dataset" (SUP-1248).
+            - name: COHORT_RECORDS_MCP_URL
+              value: http://127.0.0.1:{{ .Values.ports.recordsMcp }}/mcp
+            - name: COHORT_INSTANCE
+              value: {{ .Values.instance | quote }}
+            {{- with .Values.sessionId }}
+            - name: COHORT_SESSION_ID
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.officerKid }}
+            - name: COHORT_OFFICER_KID
+              value: {{ . | quote }}
+            {{- end }}
+          # `node` binds 127.0.0.1, so there is no address for the kubelet to
+          # probe: an HTTP probe would be answered by nothing and a port-less
+          # container would be reported ready before it had read its pack. The
+          # exec probe runs inside the Pod, which is the only place that port
+          # exists, and the image has `node` in it by construction.
+          readinessProbe:
+            exec:
+              command:
+                - node
+                - -e
+                - |
+                  fetch('http://127.0.0.1:' + process.env.NODE_PORT + '/healthz')
+                    .then((response) => process.exit(response.ok ? 0 : 1))
+                    .catch(() => process.exit(1));
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+          volumeMounts:
+            - name: pack
+              mountPath: /etc/cohort/pack
+              readOnly: true
+            - name: policies
+              mountPath: /etc/cohort/policies
+              readOnly: true
+            - name: receipts
+              mountPath: /var/lib/cohort/receipts
+          resources:
+            {{- toYaml .Values.resources.node | nindent 12 }}
+        - name: records-mcp
+          image: {{ include "cohort-agent.image" (dict "image" .Values.images.recordsMcp "key" "recordsMcp") }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          securityContext:
+            {{- include "cohort-agent.containerSecurityContext" . | nindent 12 }}
+          env:
+            - name: RECORDS_MCP_PORT
+              value: {{ .Values.ports.recordsMcp | quote }}
+            # The dataset pointer is the pack's, not a chart value: a value naming
+            # the dataset would be rendered into the manifest and every role would
+            # attest to a different digest (ADR-007 item 6). These two are the same
+            # in every deployment; the pack is what differs (SUP-1248).
+            - name: COHORT_PACK_FILE
+              value: /etc/cohort/pack/pack.json
+            - name: COHORT_DATA_ROOT
+              value: /app/data/synthetic
+          readinessProbe:
+            exec:
+              command:
+                - node
+                - -e
+                - |
+                  fetch('http://127.0.0.1:' + process.env.RECORDS_MCP_PORT + '/healthz')
+                    .then((response) => process.exit(response.ok ? 0 : 1))
+                    .catch(() => process.exit(1));
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+          volumeMounts:
+            - name: pack
+              mountPath: /etc/cohort/pack
+              readOnly: true
+          resources:
+            {{- toYaml .Values.resources.recordsMcp | nindent 12 }}
+{{- if .Values.dashboard.enabled }}
+{{- /*
+        The demo dashboard (SUP-1249, ADR-009). Read-only: it reads this Pod's
+        node and gate over loopback and the other organizations' public status
+        pages, and it has no write path, no database and nothing to persist.
+
+        It is the one container here that reaches the network outbound, and only
+        to the status pages named in `dashboard.peerStatusUrls`.
+*/}}
+        - name: dashboard
+          image: {{ include "cohort-agent.image" (dict "image" .Values.images.dashboard "key" "dashboard") }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          securityContext:
+            {{- include "cohort-agent.containerSecurityContext" . | nindent 12 }}
+          env:
+            - name: PORT
+              value: {{ .Values.ports.dashboard | quote }}
+            - name: HOSTNAME
+              value: "0.0.0.0"
+            - name: COHORT_NODE_URL
+              value: http://127.0.0.1:{{ .Values.ports.node }}
+            - name: COHORT_GATE_URL
+              value: http://127.0.0.1:{{ .Values.ports.gate }}
+            {{/*
+            Through the ConfigMap, not as values here: which organizations this
+            board reads, and in what order, differ between two deployments of
+            one listing version, and a Pod spec that carried them would measure
+            differently per organization (ADR-007 item 6).
+            */}}
+            - name: COHORT_PEER_STATUS_URLS
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "cohort-agent.publicConfigName" . }}
+                  key: dashboardPeerStatusUrls
+            - name: COHORT_BOARD_ORDER
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "cohort-agent.publicConfigName" . }}
+                  key: dashboardBoardOrder
+            - name: COHORT_BOARD_POLL_MS
+              value: {{ .Values.dashboard.pollIntervalMs | quote }}
+            - name: COHORT_BOARD_TIMEOUT_MS
+              value: {{ .Values.dashboard.requestTimeoutMs | quote }}
+          ports:
+            - name: board
+              containerPort: {{ .Values.ports.dashboard }}
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /api/healthz
+              port: board
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /api/healthz
+              port: board
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml .Values.resources.dashboard | nindent 12 }}
+{{- end }}
+      volumes:
+        - name: pack
+          secret:
+            secretName: {{ include "cohort-agent.packSecretName" . }}
+        - name: policies
+          secret:
+            secretName: {{ include "cohort-agent.policySecretName" . }}
+        - name: receipts
+          emptyDir:
+            sizeLimit: {{ .Values.receipts.sizeLimit }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

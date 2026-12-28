@@ -1,0 +1,395 @@
+---
+# Source: cohort-agent/templates/secret-organization.yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: cohort-agent-cohort-agent-pack
+  labels:
+    helm.sh/chart: cohort-agent-0.1.1
+    app.kubernetes.io/name: cohort-agent
+    app.kubernetes.io/instance: cohort-agent-cohort-agent
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+type: Opaque
+data:
+  # The original bytes, base64 and nothing else. `TrustStore.load` verifies the
+  # officer's signature over the canonical form of the trust section, so a
+  # re-serialisation would survive it — but a pack is also the thing a sceptic
+  # diffs against what the officer signed, and that only works if it is the file
+  # the officer signed.
+  pack.json: ewogICJ2ZXJzaW9uIjogIjEiLAogICJvcmdhbml6YXRpb24iOiAiY2xpbmljIiwKICAib2ZmaWNlciI6IHsKICAgICJraWQiOiAiZml4dHVyZS1vZmZpY2VyIiwKICAgICJqd2siOiB7CiAgICAgICJrdHkiOiAiRUMiLAogICAgICAiY3J2IjogIlAtMjU2IiwKICAgICAgImFsZyI6ICJFUzI1NiIsCiAgICAgICJ1c2UiOiAic2lnIiwKICAgICAgIngiOiAiRklYVFVSRSIsCiAgICAgICJ5IjogIkZJWFRVUkUiCiAgICB9CiAgfSwKICAidHJ1c3QiOiB7CiAgICAidmVyc2lvbiI6ICIxIiwKICAgICJvcmdhbml6YXRpb24iOiAiY2xpbmljIiwKICAgICJyb290cyI6IFtdLAogICAgInBlZXJzIjogWwogICAgICB7CiAgICAgICAgImhvc3RuYW1lIjogImxhYi1hLmNvbmYtYXBwcy5leGFtcGxlLnRlc3QiLAogICAgICAgICJvcmdhbml6YXRpb24iOiAibGFiLWEiLAogICAgICAgICJjbG91ZCI6ICJmaXh0dXJlIiwKICAgICAgICAiY2xvdWRCdWlsZCI6ICJmaXh0dXJlIgogICAgICB9CiAgICBdLAogICAgImFwcHJvdmVkRGlnZXN0cyI6IFtdLAogICAgImJvdW5kYXJ5IjogewogICAgICAicm9sZSI6ICJjbGluaWMiLAogICAgICAiZXZpZGVuY2VEaWdlc3QiOiAiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMCIsCiAgICAgICJjbG91ZCI6ICJmaXh0dXJlIiwKICAgICAgImNsb3VkQnVpbGQiOiAiZml4dHVyZSIsCiAgICAgICJkYXRhc2V0SWQiOiAiY2xpbmljLXJlY29yZHMiLAogICAgICAicGFzc3BvcnRTY29wZSI6IHsgImRlcHRoIjogMSwgImtNaW4iOiAxMCwgImtNYXgiOiAyMCB9CiAgICB9CiAgfSwKICAidHJ1c3RTaWduYXR1cmUiOiAiRklYVFVSRS5OT1QuQS5TSUdOQVRVUkUiLAogICJwb2xpY2llcyI6IHsKICAgICJib3VuZGFyeS5jZWRhciI6ICJAaWQoXCJmaXh0dXJlXCIpXG5wZXJtaXQocHJpbmNpcGFsLCBhY3Rpb24sIHJlc291cmNlKTtcbiIsCiAgICAiZW50aXRpZXMuanNvbiI6ICJbXVxuIiwKICAgICJwb2xpY3ktc2V0Lmpzb24iOiAie1widmVyc2lvblwiOlwiZml4dHVyZVwifVxuIiwKICAgICJwb2xpY3ktc2V0LnNpZyI6ICJGSVhUVVJFXG4iLAogICAgInNjaGVtYS5jZWRhcnNjaGVtYSI6ICIvLyBmaXh0dXJlXG4iCiAgfQp9Cg==
+---
+# Source: cohort-agent/templates/secret-organization.yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: cohort-agent-cohort-agent-policies
+  labels:
+    helm.sh/chart: cohort-agent-0.1.1
+    app.kubernetes.io/name: cohort-agent
+    app.kubernetes.io/instance: cohort-agent-cohort-agent
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+type: Opaque
+data:
+  boundary.cedar: QGlkKCJmaXh0dXJlIikKcGVybWl0KHByaW5jaXBhbCwgYWN0aW9uLCByZXNvdXJjZSk7Cg==
+  entities.json: W10K
+  policy-set.json: eyJ2ZXJzaW9uIjoiZml4dHVyZSJ9Cg==
+  policy-set.sig: RklYVFVSRQo=
+  schema.cedarschema: Ly8gZml4dHVyZQo=
+---
+# Source: cohort-agent/templates/configmap-public.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cohort-agent-cohort-agent-public
+  labels:
+    helm.sh/chart: cohort-agent-0.1.1
+    app.kubernetes.io/name: cohort-agent
+    app.kubernetes.io/instance: cohort-agent-cohort-agent
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+  annotations:
+    # Declared in the listing's `evidence.exclude` as well: the marketplace reads
+    # that to show the exclusion beside the digest, and a digest shown next to
+    # "no exclusions" misleads (ADR-007 item 5).
+    swarm.io/exclude-evidence-fields: "/data"
+data:
+  hostname: "clinic.conf-apps.example.test"
+  dashboardPeerStatusUrls: "https://pharma.conf-apps.example.test/public/status"
+  dashboardBoardOrder: "pharma.conf-apps.example.test,clinic.conf-apps.example.test"
+---
+# Source: cohort-agent/templates/service.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: cohort-agent-cohort-agent
+  labels:
+    helm.sh/chart: cohort-agent-0.1.1
+    app.kubernetes.io/name: cohort-agent
+    app.kubernetes.io/instance: cohort-agent-cohort-agent
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP
+    - name: board
+      port: 3000
+      targetPort: board
+      protocol: TCP
+  selector:
+    app.kubernetes.io/name: cohort-agent
+    app.kubernetes.io/instance: cohort-agent-cohort-agent
+---
+# Source: cohort-agent/templates/deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cohort-agent-cohort-agent
+  labels:
+    helm.sh/chart: cohort-agent-0.1.1
+    app.kubernetes.io/name: cohort-agent
+    app.kubernetes.io/instance: cohort-agent-cohort-agent
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+spec:
+  replicas: 1
+  strategy:
+    # One hostname, one identity document, one set of keys: a rolling update
+    # would briefly publish the old replica's keys for the new replica's
+    # evidence.
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cohort-agent
+      app.kubernetes.io/instance: cohort-agent-cohort-agent
+  template:
+    metadata:
+      labels:
+        helm.sh/chart: cohort-agent-0.1.1
+        app.kubernetes.io/name: cohort-agent
+        app.kubernetes.io/instance: cohort-agent-cohort-agent
+        app.kubernetes.io/version: "0.1.0"
+        app.kubernetes.io/managed-by: Helm
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: gate
+          image: ghcr.io/super-protocol/cohort-agent/gate@sha256:74afb0f2318fd061993f21acb331c0ec60788d2ac01612db4949793459735e1f
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: GATE_PORT
+              value: "8080"
+            - name: COHORT_HOSTNAME
+              valueFrom:
+                configMapKeyRef:
+                  name: cohort-agent-cohort-agent-public
+                  key: hostname
+            - name: COHORT_PACK_FILE
+              value: /etc/cohort/pack/pack.json
+            - name: COHORT_NODE_URL
+              value: http://127.0.0.1:8081
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          volumeMounts:
+            - name: pack
+              mountPath: /etc/cohort/pack
+              readOnly: true
+          resources:
+            limits:
+              cpu: 250m
+              memory: 512Mi
+            requests:
+              cpu: 250m
+              memory: 512Mi
+        - name: node
+          image: ghcr.io/super-protocol/cohort-agent/node@sha256:a53c805d8215a5ceb5927d5bcbfe6bfedc0f2427508c28684565557f502555ad
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: NODE_PORT
+              value: "8081"
+            - name: COHORT_HOSTNAME
+              valueFrom:
+                configMapKeyRef:
+                  name: cohort-agent-cohort-agent-public
+                  key: hostname
+            - name: COHORT_PACK_FILE
+              value: /etc/cohort/pack/pack.json
+            # The same corpus root `records-mcp` gets. `node` reads a laboratory's identifier
+            # set out of it, which MCP does not serve (SUP-1246); which directory is this
+            # organization's is the pack's `datasetId` and not a chart value.
+            - name: COHORT_DATA_ROOT
+              value: /app/data/synthetic
+            - name: COHORT_POLICY_DIR
+              value: /etc/cohort/policies
+            - name: COHORT_RECEIPTS_DIR
+              value: /var/lib/cohort/receipts
+            # Where the records server answers, inside this Pod. The same value in
+            # every deployment: which dataset it serves is the pack's `datasetId`,
+            # and a deployment with no pointer answers "no dataset" (SUP-1248).
+            - name: COHORT_RECORDS_MCP_URL
+              value: http://127.0.0.1:8082/mcp
+            - name: COHORT_INSTANCE
+              value: "i-01"
+            - name: COHORT_SESSION_ID
+              value: "s-cohort"
+          # `node` binds 127.0.0.1, so there is no address for the kubelet to
+          # probe: an HTTP probe would be answered by nothing and a port-less
+          # container would be reported ready before it had read its pack. The
+          # exec probe runs inside the Pod, which is the only place that port
+          # exists, and the image has `node` in it by construction.
+          readinessProbe:
+            exec:
+              command:
+                - node
+                - -e
+                - |
+                  fetch('http://127.0.0.1:' + process.env.NODE_PORT + '/healthz')
+                    .then((response) => process.exit(response.ok ? 0 : 1))
+                    .catch(() => process.exit(1));
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+          volumeMounts:
+            - name: pack
+              mountPath: /etc/cohort/pack
+              readOnly: true
+            - name: policies
+              mountPath: /etc/cohort/policies
+              readOnly: true
+            - name: receipts
+              mountPath: /var/lib/cohort/receipts
+          resources:
+            limits:
+              cpu: 500m
+              memory: 1Gi
+            requests:
+              cpu: 500m
+              memory: 1Gi
+        - name: records-mcp
+          image: ghcr.io/super-protocol/cohort-agent/records-mcp@sha256:203bc6ac437e5a1dee5d8dd1817621b0b49abe5afc152ca4ae1dbdb40ad04118
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: RECORDS_MCP_PORT
+              value: "8082"
+            # The dataset pointer is the pack's, not a chart value: a value naming
+            # the dataset would be rendered into the manifest and every role would
+            # attest to a different digest (ADR-007 item 6). These two are the same
+            # in every deployment; the pack is what differs (SUP-1248).
+            - name: COHORT_PACK_FILE
+              value: /etc/cohort/pack/pack.json
+            - name: COHORT_DATA_ROOT
+              value: /app/data/synthetic
+          readinessProbe:
+            exec:
+              command:
+                - node
+                - -e
+                - |
+                  fetch('http://127.0.0.1:' + process.env.RECORDS_MCP_PORT + '/healthz')
+                    .then((response) => process.exit(response.ok ? 0 : 1))
+                    .catch(() => process.exit(1));
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+          volumeMounts:
+            - name: pack
+              mountPath: /etc/cohort/pack
+              readOnly: true
+          resources:
+            limits:
+              cpu: 100m
+              memory: 256Mi
+            requests:
+              cpu: 100m
+              memory: 256Mi
+        - name: dashboard
+          image: ghcr.io/super-protocol/cohort-agent/dashboard@sha256:a2eb7bb27cfa1518cb30258600570d649901da09f40586a727c24e8982cb3862
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: PORT
+              value: "3000"
+            - name: HOSTNAME
+              value: "0.0.0.0"
+            - name: COHORT_NODE_URL
+              value: http://127.0.0.1:8081
+            - name: COHORT_GATE_URL
+              value: http://127.0.0.1:8080
+            
+            - name: COHORT_PEER_STATUS_URLS
+              valueFrom:
+                configMapKeyRef:
+                  name: cohort-agent-cohort-agent-public
+                  key: dashboardPeerStatusUrls
+            - name: COHORT_BOARD_ORDER
+              valueFrom:
+                configMapKeyRef:
+                  name: cohort-agent-cohort-agent-public
+                  key: dashboardBoardOrder
+            - name: COHORT_BOARD_POLL_MS
+              value: "250"
+            - name: COHORT_BOARD_TIMEOUT_MS
+              value: "2000"
+          ports:
+            - name: board
+              containerPort: 3000
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /api/healthz
+              port: board
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /api/healthz
+              port: board
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            timeoutSeconds: 5
+          resources:
+            limits:
+              cpu: 250m
+              memory: 512Mi
+            requests:
+              cpu: 250m
+              memory: 512Mi
+      volumes:
+        - name: pack
+          secret:
+            secretName: cohort-agent-cohort-agent-pack
+        - name: policies
+          secret:
+            secretName: cohort-agent-cohort-agent-policies
+        - name: receipts
+          emptyDir:
+            sizeLimit: 512Mi
+---
+# Source: cohort-agent/templates/ingress.yaml
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: cohort-agent-cohort-agent
+  labels:
+    helm.sh/chart: cohort-agent-0.1.1
+    app.kubernetes.io/name: cohort-agent
+    app.kubernetes.io/instance: cohort-agent-cohort-agent
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+  annotations:
+    # The hostname is the one thing that differs between two deployments of this
+    # version, and a digest that varied with it would be a digest nobody else
+    # could ever match (ADR-007 item 6).
+    swarm.io/exclude-evidence-fields: "/spec/rules/0/host,/spec/rules/1/host"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: "clinic.conf-apps.example.test"
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: cohort-agent-cohort-agent
+                port:
+                  number: 8080
+    - host: "clinic-board.conf-apps.example.test"
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: cohort-agent-cohort-agent
+                port:
+                  number: 3000

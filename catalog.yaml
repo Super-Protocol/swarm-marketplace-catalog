@@ -94,6 +94,20 @@ apps:
     organization: platform-team
   - path: apps/confidential-s3
     organization: acme-corp
+  # Cohort Agent (SUP-1291): two organizations' agents working over each other's
+  # data without either handing over the data or the question. Published by
+  # acme-corp like the rest of the first-party family — what this listing stands
+  # behind is the peer attestation, the boundary engine and the receipts, all of
+  # which are ours.
+  #
+  # The demonstration's Lab C version — the same listing with the egress
+  # threshold disabled, for the scene where a node refuses it by digest — is
+  # deliberately NOT here and never will be: a public listing that disables a
+  # privacy control is a bad artefact even labelled, so it is seeded to the
+  # recording stand's private marketplace as a one-app slice instead (ADR-007
+  # item 7).
+  - path: apps/cohort-agent
+    organization: acme-corp
   - path: apps/rag-agent
     organization: acme-corp
   - path: apps/confluent-platform
