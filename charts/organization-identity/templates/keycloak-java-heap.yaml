@@ -1,0 +1,17 @@
+{{- /*
+The JVM heap cap and the HTTP listener, as constants of this chart. A ConfigMap rather than
+`extraEnvVars` entries because a definition's list replaces the chart's. Attested in full.
+
+`KC_HTTP_ENABLED`: `kc.sh start` refuses to serve plain HTTP unless told to, and TLS ends at
+the cluster's ingress, so without it the production server never listens.
+*/ -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: idp-keycloak-java-opts
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+data:
+  JAVA_OPTS_KC_HEAP: {{ required "keycloakHeap must set the JVM heap flags" .Values.keycloakHeap | quote }}
+  KC_HTTP_ENABLED: "true"

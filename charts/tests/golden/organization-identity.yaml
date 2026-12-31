@@ -1,0 +1,438 @@
+---
+# Source: organization-identity/templates/bootstrap.yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: idp-bootstrap-env
+  labels:
+    app.kubernetes.io/name: organization-identity
+    app.kubernetes.io/instance: organization-identity-identity
+type: Opaque
+stringData:
+  KC_ADMIN_PASSWORD: "admin-password-golden-only"
+  REALM: "clinic"
+  REALM_DISPLAY_NAME: "Clinic"
+  ISSUER_HOST: "clinic-idp.conf-apps.example.test"
+  CLIENT_ID: "cohort-agent"
+  CLIENT_SECRET: "client-secret-for-golden-only"
+  # One origin per line.
+  CLIENT_ORIGINS: "https://clinic-board.conf-apps.example.test\nhttps://clinic.conf-apps.example.test"
+  # One `name|description` per line.
+  ROLES: "officer|May change the boundary and the approvals\noperator|May run sessions and manage data sources\nviewer|May read"
+  # One `role|password` per line; the username is the role.
+  TEST_USERS: "officer|officer-password-golden\noperator|operator-password-golden\nviewer|viewer-password-golden"
+---
+# Source: organization-identity/templates/keycloak-env.yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: idp-keycloak-env
+  labels:
+    app.kubernetes.io/name: organization-identity
+    app.kubernetes.io/instance: organization-identity-identity
+type: Opaque
+stringData:
+  KC_HOSTNAME: "https://clinic-idp.conf-apps.example.test"
+---
+# Source: organization-identity/templates/postgresql.yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: idp-postgresql
+  labels:
+    app.kubernetes.io/name: organization-identity
+    app.kubernetes.io/instance: organization-identity-identity
+    app.kubernetes.io/component: postgresql
+type: Opaque
+stringData:
+  POSTGRES_PASSWORD: "database-password-golden"
+---
+# Source: organization-identity/templates/secrets.yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: idp-keycloak-admin
+  labels:
+    app.kubernetes.io/name: organization-identity
+    app.kubernetes.io/instance: organization-identity-identity
+type: Opaque
+stringData:
+  admin-password: "admin-password-golden-only"
+---
+# Source: organization-identity/templates/bootstrap.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: idp-bootstrap
+  labels:
+    app.kubernetes.io/name: organization-identity
+    app.kubernetes.io/instance: organization-identity-identity
+data:
+  bootstrap.sh: |
+    #!/bin/bash
+    # Converges the realm to what the environment describes. Every step is create-or-update,
+    # so a re-run after a reconfigure applies the new redirect origins, display name and
+    # client secret, and leaves anything an administrator added by hand alone.
+    set -u
+    KCADM=/opt/bitnami/keycloak/bin/kcadm.sh
+    CFG="--config /tmp/kcadm.config"
+    SRV=http://idp-keycloak
+
+    for v in KC_ADMIN_PASSWORD REALM CLIENT_ID CLIENT_SECRET ISSUER_HOST; do
+      if [ -z "${!v}" ]; then echo "$v is empty — the bootstrap Secret is incomplete"; exit 1; fi
+    done
+
+    echo "== waiting for keycloak =="
+    for _ in $(seq 1 180); do
+      curl -sf "$SRV/realms/master" >/dev/null && break
+      sleep 5
+    done
+    # Every kcadm call is a JVM start, and a master-realm admin session outlives only so many
+    # of them; signing in again before each phase keeps a slow run from ending in a 401.
+    login() {
+      $KCADM config credentials $CFG --server "$SRV" --realm master \
+        --user admin --password "$KC_ADMIN_PASSWORD" || exit 1
+    }
+    login
+
+    # JSON string escaping for the few free-text values (display name, role descriptions).
+    js() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
+
+    echo "== realm $REALM =="
+    REALM_JSON=$(cat <<JSON
+    {
+      "realm": "$REALM",
+      "enabled": true,
+      "displayName": "$(js "$REALM_DISPLAY_NAME")",
+      "sslRequired": "external",
+      "registrationAllowed": false,
+      "resetPasswordAllowed": false,
+      "rememberMe": false,
+      "loginWithEmailAllowed": true,
+      "duplicateEmailsAllowed": false,
+      "bruteForceProtected": true,
+      "permanentLockout": false,
+      "failureFactor": 10,
+      "accessTokenLifespan": 300,
+      "ssoSessionIdleTimeout": 1800,
+      "ssoSessionMaxLifespan": 36000,
+      "passwordPolicy": "length(12) and notUsername",
+      "revokeRefreshToken": true,
+      "refreshTokenMaxReuse": 0
+    }
+    JSON
+    )
+    if $KCADM get $CFG "realms/$REALM" --fields realm >/dev/null 2>&1; then
+      echo "$REALM_JSON" | $KCADM update $CFG "realms/$REALM" -f - || exit 1
+      echo "   updated"
+    else
+      echo "$REALM_JSON" | $KCADM create $CFG realms -f - || exit 1
+      echo "   created"
+    fi
+
+    echo "== roles =="
+    login
+    while IFS='|' read -r NAME DESC; do
+      [ -n "$NAME" ] || continue
+      if $KCADM get $CFG "roles/$NAME" -r "$REALM" --fields name >/dev/null 2>&1; then
+        $KCADM update $CFG "roles/$NAME" -r "$REALM" -s "description=$DESC" || exit 1
+        echo "   $NAME: updated"
+      else
+        $KCADM create $CFG roles -r "$REALM" -s "name=$NAME" -s "description=$DESC" || exit 1
+        echo "   $NAME: created"
+      fi
+    done <<< "$ROLES"
+
+    echo "== client $CLIENT_ID =="
+    login
+    REDIRECTS=""; ORIGINS=""; LOGOUT=""
+    while read -r O; do
+      [ -n "$O" ] || continue
+      REDIRECTS="$REDIRECTS${REDIRECTS:+,}\"$O/*\""
+      ORIGINS="$ORIGINS${ORIGINS:+,}\"$O\""
+      LOGOUT="$LOGOUT${LOGOUT:+##}$O/*"
+    done <<< "$CLIENT_ORIGINS"
+    CLIENT_JSON=$(cat <<JSON
+    {
+      "clientId": "$CLIENT_ID",
+      "name": "$CLIENT_ID",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "$CLIENT_SECRET",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "frontchannelLogout": true,
+      "fullScopeAllowed": true,
+      "redirectUris": [$REDIRECTS],
+      "webOrigins": [$ORIGINS],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "$LOGOUT",
+        "oauth2.device.authorization.grant.enabled": "false",
+        "use.refresh.tokens": "true"
+      }
+    }
+    JSON
+    )
+    CID=$($KCADM get $CFG clients -r "$REALM" -q "clientId=$CLIENT_ID" --fields id --format csv --noquotes | head -1)
+    if [ -n "$CID" ]; then
+      echo "$CLIENT_JSON" | $KCADM update $CFG "clients/$CID" -r "$REALM" -f - || exit 1
+      echo "   updated"
+    else
+      echo "$CLIENT_JSON" | $KCADM create $CFG clients -r "$REALM" -f - || exit 1
+      CID=$($KCADM get $CFG clients -r "$REALM" -q "clientId=$CLIENT_ID" --fields id --format csv --noquotes | head -1)
+      echo "   created"
+    fi
+    if [ -z "$CID" ]; then echo "   could not resolve the client id"; exit 1; fi
+
+    # The realm roles as a flat `roles` claim in every token and in userinfo, and the client
+    # itself in the access token's audience — what a resource server checks `aud` against.
+    mapper() {
+      local NAME=$1 JSON=$2
+      local MID
+      MID=$($KCADM get $CFG "clients/$CID/protocol-mappers/models" -r "$REALM" --fields id,name --format csv --noquotes \
+        | awk -F, -v n="$NAME" '$2 == n { print $1; exit }')
+      if [ -n "$MID" ]; then
+        # An update must name the mapper it replaces in its body, or Keycloak answers 500.
+        echo "$JSON" | sed "0,/{/s//{ \"id\": \"$MID\",/" | $KCADM update $CFG "clients/$CID/protocol-mappers/models/$MID" -r "$REALM" -f - || exit 1
+        echo "   mapper $NAME: updated"
+      else
+        echo "$JSON" | $KCADM create $CFG "clients/$CID/protocol-mappers/models" -r "$REALM" -f - || exit 1
+        echo "   mapper $NAME: created"
+      fi
+    }
+    mapper roles "$(cat <<JSON
+    {
+      "name": "roles",
+      "protocol": "openid-connect",
+      "protocolMapper": "oidc-usermodel-realm-role-mapper",
+      "config": {
+        "claim.name": "roles",
+        "multivalued": "true",
+        "jsonType.label": "String",
+        "id.token.claim": "true",
+        "access.token.claim": "true",
+        "userinfo.token.claim": "true",
+        "introspection.token.claim": "true"
+      }
+    }
+    JSON
+    )"
+    mapper audience "$(cat <<JSON
+    {
+      "name": "audience",
+      "protocol": "openid-connect",
+      "protocolMapper": "oidc-audience-mapper",
+      "config": {
+        "included.client.audience": "$CLIENT_ID",
+        "id.token.claim": "false",
+        "access.token.claim": "true",
+        "introspection.token.claim": "true"
+      }
+    }
+    JSON
+    )"
+
+    echo "== test users =="
+    login
+    while IFS='|' read -r ROLE PASSWORD; do
+      [ -n "$ROLE" ] || continue
+      USERNAME="$ROLE"
+      EMAIL="$ROLE@$REALM.invalid"
+      UID_=$($KCADM get $CFG users -r "$REALM" -q "username=$USERNAME" -q exact=true --fields id --format csv --noquotes | head -1)
+      if [ -z "$UID_" ]; then
+        $KCADM create $CFG users -r "$REALM" -s "username=$USERNAME" -s "email=$EMAIL" \
+          -s emailVerified=true -s enabled=true \
+          -s "firstName=Test" -s "lastName=$ROLE" || exit 1
+        echo "   $USERNAME: created"
+      else
+        echo "   $USERNAME: exists"
+      fi
+      $KCADM set-password $CFG -r "$REALM" --username "$USERNAME" --new-password "$PASSWORD" || exit 1
+      $KCADM add-roles $CFG -r "$REALM" --uusername "$USERNAME" --rolename "$ROLE" || exit 1
+      echo "   $USERNAME: password set, role $ROLE granted"
+    done <<< "$TEST_USERS"
+
+    echo "== issuer =="
+    ISSUER=$(curl -sf "$SRV/realms/$REALM/.well-known/openid-configuration" -H "X-Forwarded-Proto: https" -H "X-Forwarded-Host: $ISSUER_HOST" \
+      | sed -n 's/.*"issuer":"\([^"]*\)".*/\1/p')
+    echo "   $ISSUER"
+    if [ "$ISSUER" != "https://$ISSUER_HOST/realms/$REALM" ]; then
+      echo "   the issuer is not https://$ISSUER_HOST/realms/$REALM — check KC_HOSTNAME"; exit 1
+    fi
+    echo "== done =="
+---
+# Source: organization-identity/templates/keycloak-java-heap.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: idp-keycloak-java-opts
+  labels:
+    app.kubernetes.io/name: organization-identity
+    app.kubernetes.io/instance: organization-identity-identity
+data:
+  JAVA_OPTS_KC_HEAP: "-Xms256m -Xmx768m"
+  KC_HTTP_ENABLED: "true"
+---
+# Source: organization-identity/templates/postgresql.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: idp-postgresql
+  labels:
+    app.kubernetes.io/name: organization-identity
+    app.kubernetes.io/instance: organization-identity-identity
+    app.kubernetes.io/component: postgresql
+spec:
+  selector:
+    app.kubernetes.io/name: organization-identity
+    app.kubernetes.io/component: postgresql
+  ports:
+    - name: postgresql
+      port: 5432
+      targetPort: postgresql
+---
+# Source: organization-identity/templates/postgresql.yaml
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: idp-postgresql
+  labels:
+    app.kubernetes.io/name: organization-identity
+    app.kubernetes.io/instance: organization-identity-identity
+    app.kubernetes.io/component: postgresql
+spec:
+  serviceName: idp-postgresql
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: organization-identity
+      app.kubernetes.io/component: postgresql
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: organization-identity
+        app.kubernetes.io/component: postgresql
+    spec:
+      securityContext:
+        fsGroup: 70
+      containers:
+        - name: postgresql
+          image: "docker.io/library/postgres:17.6-alpine"
+          env:
+            - name: POSTGRES_USER
+              value: "keycloak"
+            - name: POSTGRES_DB
+              value: "keycloak"
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          envFrom:
+            - secretRef:
+                name: idp-postgresql
+          ports:
+            - name: postgresql
+              containerPort: 5432
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "keycloak", "-d", "keycloak"]
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-U", "keycloak"]
+            initialDelaySeconds: 60
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            limits:
+              cpu: 250m
+              memory: 512Mi
+              nvidia.com/gpu: "0"
+            requests:
+              cpu: 250m
+              memory: 512Mi
+              nvidia.com/gpu: "0"
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 2Gi
+---
+# Source: organization-identity/templates/bootstrap.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  # A Job's pod template is immutable, so the name follows what the run converges to — the
+  # chart version stands for the script — and a reconfigure prunes the superseded Job. Only
+  # non-secret inputs are hashed: the name travels in the bundle in clear.
+  name: idp-bootstrap-5cf07e7a
+  labels:
+    app.kubernetes.io/name: organization-identity
+    app.kubernetes.io/instance: organization-identity-identity
+spec:
+  backoffLimit: 6
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: bootstrap
+          image: "docker.io/bitnamilegacy/keycloak:26.1.2-debian-12-r0"
+          command: ["bash", "/scripts/bootstrap.sh"]
+          envFrom:
+            - secretRef:
+                name: idp-bootstrap-env
+          resources:
+            limits:
+              cpu: "1"
+              memory: 512Mi
+              nvidia.com/gpu: "0"
+            requests:
+              cpu: "1"
+              memory: 512Mi
+              nvidia.com/gpu: "0"
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+      volumes:
+        - name: scripts
+          configMap:
+            name: idp-bootstrap
+---
+# Source: organization-identity/templates/ingress.yaml
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: idp-keycloak
+  labels:
+    app.kubernetes.io/name: organization-identity
+    app.kubernetes.io/instance: organization-identity-identity
+  annotations:
+    # The hostname is the one thing in the manifests that differs between two deployments of
+    # one version.
+    swarm.io/exclude-evidence-fields: "/spec/rules/0/host"
+    # Keycloak's sign-in responses carry large cookies and headers.
+    nginx.ingress.kubernetes.io/proxy-buffer-size: "16k"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: "clinic-idp.conf-apps.example.test"
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: idp-keycloak
+                port:
+                  name: http

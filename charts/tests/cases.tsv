@@ -87,3 +87,4 @@ clinical-doc-stack-bound	confidential-clinical-documentation
 # the same manifests. Rendered under the release name the marketplace gives it —
 # see the note beside `release_for` above.
 cohort-agent-listing	cohort-agent		
+organization-identity	organization-identity		

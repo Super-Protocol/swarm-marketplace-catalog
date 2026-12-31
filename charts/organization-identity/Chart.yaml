@@ -1,0 +1,25 @@
+apiVersion: v2
+name: organization-identity
+description: >-
+  An organization's own OpenID Connect provider — Keycloak with one realm, one confidential
+  client, the roles an application maps people to and a test user per role — deployed next to
+  the application it signs people in to, on the same confidential cloud.
+type: application
+# 0.1.0 is the first version (SUP-1378). It reuses what `conversational-analyst-identity` paid
+# for — the vendored Keycloak chart, the pinned image, the capped JVM heap, the patient probes
+# and the CVE-2026-114938 intrinsic switch — and differs from it in what it is for: that chart
+# is the analyst's own sign-in, bound to the analyst's database and clients; this one is a
+# standalone identity provider an organization runs beside any application, with a database
+# of its own, a realm named after the organization rather than `master`, and an issuer on a
+# hostname of its own.
+#
+# 0.1.1 excludes the vendored StatefulSet's `checksum/configmap-env-vars` annotation from the
+# evidence: Helm hashes the rendered ConfigMap with its namespace in it, so five deployments of
+# 0.1.0 on the recording clouds published five digests that differed in that one field and
+# nowhere else. 0.1.0 was only ever on the recording stand's own chart repository.
+version: 0.1.1
+appVersion: "26.1.2"
+dependencies:
+  - name: keycloak
+    version: 24.4.10
+    repository: "file://../vendor/keycloak"
