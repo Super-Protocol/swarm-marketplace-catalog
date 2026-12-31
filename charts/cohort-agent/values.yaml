@@ -47,6 +47,12 @@ images:
     repository: ghcr.io/super-protocol/cohort-agent/records-mcp
     tag: ""
     digest: ""
+  # NeMo Guardrails and nothing else: the rails configuration comes from the pack
+  # at run time, so one digest serves every organization (ADR-010 §8).
+  guardrails:
+    repository: ghcr.io/super-protocol/cohort-agent/guardrails
+    tag: ""
+    digest: ""
   dashboard:
     repository: ghcr.io/super-protocol/cohort-agent/dashboard
     tag: ""
@@ -64,6 +70,7 @@ ports:
   gate: 8080
   node: 8081
   recordsMcp: 8082
+  guardrails: 8083
   dashboard: 3000
 
 # The demo dashboard (SUP-1249, ADR-009): a read-only screen of this node's own
@@ -90,6 +97,24 @@ dashboard:
   pollIntervalMs: 1000
   requestTimeoutMs: 2000
 
+# NeMo Guardrails beside the node (ADR-010 §8): the input and output rails the
+# privacy officer signed, run in a Python sidecar that reaches a model only
+# through the node's loopback relay.
+#
+# Off by default, and for the reason `dashboard.enabled` is: turning it on puts a
+# container in the Pod, so it changes the Deployment spec and therefore this
+# listing version's evidence digest. A deployment that turns it on is a different
+# measured version from one that does not, and the listing has to say which — the
+# `0.2.0` listing SUP-1384 measures is the one that turns it on, which is also the
+# first listing whose declared images can include a `guardrails` digest, because a
+# digest is copied from the build that pushed it and never invented.
+#
+# A node whose pack signs a rails configuration and whose Pod has no sidecar
+# refuses to start: the pack's claim and the Pod would otherwise disagree, and the
+# node is the half of the Pod that is allowed to say so.
+guardrails:
+  enabled: false
+
 ingress:
   enabled: true
   # Without this the Ingress is created, the cloud registers the hostname and
@@ -100,7 +125,8 @@ ingress:
     enabled: false
     secretName: ""
 
-# `node` and `records-mcp` listen on localhost, so only the gate's port is here.
+# `node`, `records-mcp` and `guardrails` listen on localhost, so only the gate's
+# port is here.
 service:
   type: ClusterIP
   port: 8080
@@ -122,14 +148,45 @@ resources:
   recordsMcp:
     requests: { cpu: 100m, memory: 256Mi }
     limits: { cpu: 100m, memory: 256Mi }
+  # Measured on this image at 0.1 / 0.25 / 0.5 CPU (ADR-010 Q22): 82 MiB resident
+  # at rest, 88 MiB after a run of completions, and a rails pass costing 0.50 s /
+  # 0.17 s / 0.09 s per model call with a start-up of 22 s / 8 s / 4 s. The
+  # Clinic's run is one call per batch of notes, so the per-call cost is what this
+  # buys: 250m keeps the rails under a fifth of a second each and the container
+  # ready inside the probe's first window. Memory is 256Mi for headroom — it runs
+  # inside 128Mi, which is the cluster's floor, with 39 MiB to spare and nothing
+  # to spend it on.
+  guardrails:
+    requests: { cpu: 250m, memory: 256Mi }
+    limits: { cpu: 250m, memory: 256Mi }
   dashboard:
     requests: { cpu: 250m, memory: 512Mi }
     limits: { cpu: 250m, memory: 512Mi }
 
-# The session's receipt store (ADR-006). An emptyDir today: a receipt bundle is
-# published, not kept, and a node that restarts starts a new session anyway.
-receipts:
-  sizeLimit: 512Mi
+# The node's applied state and its receipt store, on one PersistentVolumeClaim
+# (ADR-010 §3.1).
+#
+# The receipts moved onto it from an emptyDir, because a change receipt that did
+# not survive the restart after it would be a receipt of nothing. What the claim
+# survives is a Pod restart, a reschedule inside the confidential VM, and
+# `unpublish -> reconfigure -> publish`. What it does **not** survive is a listing
+# version move — a new deployment is a new namespace and a new, empty claim — or a
+# boot of the confidential VM, whose state disk sp-vm wipes and re-encrypts with a
+# random key on every boot. Durability across those two is the officer's export and
+# the published ledger, which peers observed.
+#
+# The size cannot be changed after creation: a PVC whose `requests.storage` moves
+# fails the apply. So this is permanent for the listing version, and the listing's
+# `resources.min.storage` stays at least twice it so the claim binds.
+state:
+  size: 1Gi
+  # Empty means the cluster default, which on both recording clouds is
+  # `local-path` and is the only class the platform ships (ADR-010 Q18). Named
+  # here rather than hard-coded so a cloud with a durable class can be given one
+  # without a chart change.
+  storageClassName: ""
+  # Where the claim is mounted in every container that reads it.
+  mountPath: /var/lib/cohort/state
 
 podAnnotations: {}
 nodeSelector: {}

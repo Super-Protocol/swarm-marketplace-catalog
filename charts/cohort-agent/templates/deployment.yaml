@@ -1,5 +1,5 @@
 {{/*
-One Pod with three containers (architecture 1.1):
+One Pod with four containers (architecture 1.1, ADR-010 §8):
 
   gate        the only thing on the network. Serves the two unauthenticated
               discovery documents and the handshake, and forwards an admitted
@@ -8,6 +8,12 @@ One Pod with three containers (architecture 1.1):
               Binds 127.0.0.1, so the gate is the only thing that can reach it.
   records-mcp the MCP server over the organization's own records. Inert where the
               pack carries no dataset pointer; its tools are SUP-1248.
+  guardrails  NeMo Guardrails, running the input and output rails the officer
+              signed. Binds 127.0.0.1, has no container port and no Service, and
+              reaches a model only through the node's loopback relay. Inert where
+              the pack carries no rails, as records-mcp is where it carries no
+              dataset — the container is in every Pod so that one listing version
+              has one evidence digest (ADR-010 §8.4).
 
 They share a network namespace, which is what makes "localhost only" a boundary
 rather than a convention: there is no Service and no NetworkPolicy to get wrong.
@@ -120,12 +126,29 @@ spec:
             - name: COHORT_POLICY_DIR
               value: /etc/cohort/policies
             - name: COHORT_RECEIPTS_DIR
-              value: /var/lib/cohort/receipts
+              value: {{ printf "%s/receipts" .Values.state.mountPath | quote }}
+            # Where the applied generations, the sealed signing key and the
+            # published ledger live (ADR-010 §3.1). A mount point the chart
+            # renders and not a trust decision: *whether* this deployment applies
+            # anything at all is the officer-signed trust section's to say, and a
+            # node whose pack authorizes no change writes nothing here.
+            - name: COHORT_STATE_DIR
+              value: {{ .Values.state.mountPath | quote }}
             # Where the records server answers, inside this Pod. The same value in
             # every deployment: which dataset it serves is the pack's `datasetId`,
             # and a deployment with no pointer answers "no dataset" (SUP-1248).
             - name: COHORT_RECORDS_MCP_URL
               value: http://127.0.0.1:{{ .Values.ports.recordsMcp }}/mcp
+            {{- if .Values.guardrails.enabled }}
+            # The rails configuration the node hashes at start-up against the
+            # value the officer signed, and where the sidecar answers. The same
+            # two values in every deployment: which rails this organization runs
+            # is the pack's `guardrails` section, not a chart value (ADR-010 §8.2).
+            - name: COHORT_GUARDRAILS_DIR
+              value: /etc/cohort/guardrails
+            - name: COHORT_GUARDRAILS_URL
+              value: http://127.0.0.1:{{ .Values.ports.guardrails }}
+            {{- end }}
             - name: COHORT_INSTANCE
               value: {{ .Values.instance | quote }}
             {{- with .Values.sessionId }}
@@ -160,8 +183,17 @@ spec:
             - name: policies
               mountPath: /etc/cohort/policies
               readOnly: true
-            - name: receipts
-              mountPath: /var/lib/cohort/receipts
+            {{- if .Values.guardrails.enabled }}
+            # Read by the node as well as by the sidecar, and for a different
+            # reason: the node hashes it and refuses to start when it does not
+            # match the signed value, which is a check the container that runs the
+            # rails must not be the one to make (ADR-010 §8.2).
+            - name: guardrails
+              mountPath: /etc/cohort/guardrails
+              readOnly: true
+            {{- end }}
+            - name: state
+              mountPath: {{ .Values.state.mountPath | quote }}
           resources:
             {{- toYaml .Values.resources.node | nindent 12 }}
         - name: records-mcp
@@ -198,14 +230,73 @@ spec:
               readOnly: true
           resources:
             {{- toYaml .Values.resources.recordsMcp | nindent 12 }}
+{{- if .Values.guardrails.enabled }}
+        - name: guardrails
+          image: {{ include "cohort-agent.image" (dict "image" .Values.images.guardrails "key" "guardrails") }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          securityContext:
+            {{- include "cohort-agent.containerSecurityContext" . | nindent 12 }}
+          env:
+            - name: GUARDRAILS_PORT
+              value: {{ .Values.ports.guardrails | quote }}
+            - name: COHORT_GUARDRAILS_DIR
+              value: /etc/cohort/guardrails
+            # The one address this container may call. The node answers it only
+            # while it is waiting on a completion of its own, so between model
+            # calls there is nothing here to reach (ADR-010 §8.1).
+            - name: COHORT_NODE_RELAY_URL
+              value: http://127.0.0.1:{{ .Values.ports.node }}/internal/model/complete
+            # Set in the image too; set again here so that a reader of the Pod
+            # spec can see that this container reports nothing to NVIDIA, which is
+            # not the library's default (`nemoguardrails/telemetry.py`).
+            - name: NEMO_GUARDRAILS_NO_USAGE_STATS
+              value: "1"
+            - name: DO_NOT_TRACK
+              value: "1"
+          # Like `node`, this binds 127.0.0.1 and has no container port, so the
+          # probe has to run inside the Pod. `/v1/rails/configs` is served in both
+          # modes — the configuration's id with rails, an empty list without — so
+          # one probe covers an organization with a model and a laboratory without.
+          # 20 s because the library's imports take that long at the 250m this
+          # container is given (measured, ADR-010 Q22).
+          readinessProbe:
+            exec:
+              command:
+                - python
+                - -c
+                - |
+                  import os, urllib.request
+                  urllib.request.urlopen(
+                      "http://127.0.0.1:" + os.environ["GUARDRAILS_PORT"] + "/v1/rails/configs", timeout=5
+                  ).read()
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            timeoutSeconds: 10
+          volumeMounts:
+            - name: guardrails
+              mountPath: /etc/cohort/guardrails
+              readOnly: true
+          resources:
+            {{- toYaml .Values.resources.guardrails | nindent 12 }}
+{{- end }}
 {{- if .Values.dashboard.enabled }}
 {{- /*
-        The demo dashboard (SUP-1249, ADR-009). Read-only: it reads this Pod's
-        node and gate over loopback and the other organizations' public status
-        pages, and it has no write path, no database and nothing to persist.
+        The dashboard (SUP-1249, ADR-009; the operator console since ADR-010). It
+        reads this Pod's node and gate over loopback and the other organizations'
+        public status pages, and it holds no database and nothing to persist.
 
-        It is the one container here that reaches the network outbound, and only
-        to the status pages named in `dashboard.peerStatusUrls`.
+        Since SUP-1379 it is also the organization's **OIDC client**: it exchanges
+        an authorization code on the server and keeps the tokens in a server-side
+        session, so no token ever reaches browser JavaScript (ADR-010 §1.1). That
+        makes it the second container here that reaches the network outbound —
+        the identity provider's issuer, which the node's signed pack names — and it
+        is why the pack is mounted into it: the client secret travels in that
+        Secret and nowhere else.
+
+        The sessions are in memory, which `replicas: 1` below is what makes
+        correct: there is one dashboard process per organization and no second one
+        to share a session with. A restart signs everybody out, which is honest —
+        a restart of this Pod is a new node session as well.
 */}}
         - name: dashboard
           image: {{ include "cohort-agent.image" (dict "image" .Values.images.dashboard "key" "dashboard") }}
@@ -241,6 +332,27 @@ spec:
               value: {{ .Values.dashboard.pollIntervalMs | quote }}
             - name: COHORT_BOARD_TIMEOUT_MS
               value: {{ .Values.dashboard.requestTimeoutMs | quote }}
+            {{/*
+            The console's own origin, for the OIDC redirect URI (ADR-010 §1.1).
+            Through the same excluded ConfigMap as the two above, and for the same
+            reason: it differs between two deployments of one listing version.
+            */}}
+            - name: COHORT_CONSOLE_PUBLIC_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "cohort-agent.publicConfigName" . }}
+                  key: dashboardPublicUrl
+            {{/*
+            The pack, mounted here as it is into the other three containers. The
+            dashboard reads **one** field out of it — `credentials.oidcClientSecret`,
+            the secret it exchanges an authorization code with, which is why it is
+            in the unsigned `credentials` sibling and not under the officer's
+            signature (ADR-010 §1.3, SUP-1296). It does not verify the signature
+            over `trust`: that is the node's, and two verifiers of one signature
+            would be two answers to one question.
+            */}}
+            - name: COHORT_PACK_FILE
+              value: /etc/cohort/pack/pack.json
           ports:
             - name: board
               containerPort: {{ .Values.ports.dashboard }}
@@ -259,6 +371,10 @@ spec:
             initialDelaySeconds: 15
             periodSeconds: 20
             timeoutSeconds: 5
+          volumeMounts:
+            - name: pack
+              mountPath: /etc/cohort/pack
+              readOnly: true
           resources:
             {{- toYaml .Values.resources.dashboard | nindent 12 }}
 {{- end }}
@@ -269,9 +385,14 @@ spec:
         - name: policies
           secret:
             secretName: {{ include "cohort-agent.policySecretName" . }}
-        - name: receipts
-          emptyDir:
-            sizeLimit: {{ .Values.receipts.sizeLimit }}
+        {{- if .Values.guardrails.enabled }}
+        - name: guardrails
+          secret:
+            secretName: {{ include "cohort-agent.guardrailsSecretName" . }}
+        {{- end }}
+        - name: state
+          persistentVolumeClaim:
+            claimName: {{ include "cohort-agent.stateClaimName" . }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

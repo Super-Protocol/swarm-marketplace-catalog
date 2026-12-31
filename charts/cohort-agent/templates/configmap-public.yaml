@@ -29,4 +29,19 @@ data:
   {{- if .Values.dashboard.enabled }}
   dashboardPeerStatusUrls: {{ join "," .Values.dashboard.peerStatusUrls | quote }}
   dashboardBoardOrder: {{ join "," .Values.dashboard.boardOrder | quote }}
+  {{- /*
+  The origin a browser reaches the console on, which is the origin the OIDC
+  redirect URI is built from (`<origin>/auth/callback`, ADR-010 §1.1). It cannot
+  be derived from a request — a `Host` header is the caller's claim, and a
+  redirect URI is a value somebody registered with the provider — and it is
+  per-deployment, so it belongs here rather than in the Pod spec, like the two
+  above it.
+
+  `https` unconditionally, and not `ingress.tls.enabled`: that value says whether
+  *this chart* manages the certificate, while these hostnames are served over
+  TLS by the cloud's own ingress either way. A redirect URI with the wrong scheme
+  is refused by the provider, so the value a reader can check is the one the
+  browser actually uses.
+  */}}
+  dashboardPublicUrl: {{ printf "https://%s" (required "dashboard.hostname is required when the dashboard is enabled: the board needs a hostname of its own, never a path under the gate's" .Values.dashboard.hostname) | quote }}
   {{- end }}

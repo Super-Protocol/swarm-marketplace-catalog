@@ -26,8 +26,15 @@ metadata:
     approves, its policy set, its dataset and its model endpoint — arrives as one document signed
     by its privacy officer, and nothing in this form is a question about any of it. The node
     refuses to start on a pack signed by somebody else or edited after signing; there is no
-    degraded mode.
-  version: "0.1.8"
+    degraded mode. Where that pack names an identity provider, the board hostname becomes the
+    organization's operator console: a privacy officer signs in and changes the boundary on screen,
+    the node signs the new set with a key generated inside the confidential environment and never
+    exported, and the change is an applied receipt in the organization's published ledger — so the
+    browser authorizes and the enclave signs, rather than a screen deciding anything.
+
+    Its model calls run inside NeMo Guardrails' input and output rails, configured in the same
+    signed pack and recorded on every call.
+  version: "0.2.0"
   category: ai-agents
   sourceRepo: https://github.com/Super-Protocol/cohort-agent
   license: Apache-2.0
@@ -155,10 +162,18 @@ parameters:
 resources:
   # The cluster space is created with this quota and it has to cover every
   # container's limit at once, or the heaviest pod is evicted and the hostname
-  # reads as a broken application. One Pod, four containers: gate 250m/512Mi,
-  # node 500m/1Gi, records-mcp 100m/256Mi, dashboard 250m/512Mi — 1100m and
-  # 2304Mi, with the rest of each figure as headroom for the sidecars the cloud
-  # adds and the receipts emptyDir.
+  # reads as a broken application. One Pod, five containers: gate 250m/512Mi,
+  # node 500m/1Gi, records-mcp 100m/256Mi, guardrails 250m/256Mi, dashboard
+  # 250m/512Mi — 1350m and 2560Mi, with the rest of each figure as headroom for
+  # the sidecars the cloud adds. `guardrails` is 0.1.8's figure plus one
+  # container (ADR-010 Q22, measured on the image); the receipts no longer need
+  # memory headroom at all, because they moved from an `emptyDir` onto the state
+  # claim.
+  #
+  # `storage` is 2Gi against a 1Gi claim, deliberately: the quota has to cover
+  # the claim with room, and a `PersistentVolumeClaim` whose `requests.storage`
+  # does not fit the space is a Pod that never binds and a hostname that answers
+  # nothing.
   #
   # `maxPod` is deliberately not declared. It exists so a cloud does not have to
   # find one node as large as the whole quota for an application that spreads
@@ -186,58 +201,53 @@ components:
       type: helm
       repoUrl: https://super-protocol.github.io/swarm-marketplace-catalog/charts
       chart: cohort-agent
-      version: "0.1.1"
-    # Built from `main` at a262f388fb3b72e8aabcf12041cd626c34942a16 by the Images
-    # workflow, run 52755148111, and copied from the digest table that run
-    # printed (ADR-007 item 4) rather than read back from a local pull — a
-    # digest resolved on a developer's machine is a digest of whatever that
-    # machine had. Each of the four is also what the build-provenance
+      version: "0.2.0"
+    # Built from `main` at 4c91e4c20249230761e2d87e1d11bafab17eb778 by the Images
+    # workflow, run 53039624349, and copied from the digests that run read back
+    # from the registry after pushing each manifest (ADR-007 item 4) rather than
+    # from a local pull — a digest resolved on a developer's machine is a digest of
+    # whatever that machine had. Each of the five is also what the build-provenance
     # attestation that run pushed names: `gh attestation verify
-    # oci://…@<digest> --repo Super-Protocol/cohort-agent` resolves to this
-    # commit for all four (SUP-1305).
+    # oci://…@<digest> --repo Super-Protocol/cohort-agent` resolves to this commit
+    # for all five, checked before these lines were written (SUP-1305).
     #
-    # That commit is `main` after the four fixes the CTO gated this version on —
-    # SUP-1336 (the anchor reads as a path and a receipt key stays in its
-    # column), SUP-1337 (every screen whole at 1440), SUP-1339 (`camera` beside
-    # `lines` in `verify --json`) and SUP-1341 (the agent's conclusion persisted
-    # as node state) — plus the ten presentation fixes that landed beside them:
-    # SUP-1340, SUP-1343, SUP-1344, SUP-1345, SUP-1347, SUP-1349, SUP-1350,
-    # SUP-1352/1353 and SUP-1354, and SUP-1355, which gives the Receipts screen
-    # a running sentence and a reader that loads a verify report in the browser.
-    # 0.1.7 is pinned to `main` at 7663b71 and carries none of them; SUP-108
-    # forbids changing a published version in place, so they ship as a version
-    # rather than as an edit. The QA sweep (SUP-1314) and the re-record
-    # (SUP-1315) deploy from this one.
+    # That commit is `main` after the operator console — stage 2 of SUP-1375, 33
+    # commits on from 0.1.8's `a262f38`. What a reader needs to know about the pin
+    # is that **every image moved and four of them for reasons in the source**, and
+    # that there is now a fifth:
     #
-    # All four digests moved and three of them for a reason in the source. The
-    # digest table cannot say which — `listing/` is in `.dockerignore` but
-    # `apps/` and `packages/` are not, and every Dockerfile here starts from
-    # `COPY . .`, so a change under either busts the build cache of all five
-    # images and a table alone cannot tell a rebuild from a change. What settles
-    # it is the pushed manifests: of the layers whose blob digest differs from
-    # 0.1.7's, unpacked and compared entry by entry,
+    #   node         the whole of ADR-010's node half: OIDC token validation and
+    #                the three roles (SUP-1379), the sealed state and
+    #                enclave-held signing on an officer's request with receipts,
+    #                history and rollback (SUP-1380), peers applied (SUP-1381),
+    #                sessions, agent settings, data sources and organization
+    #                settings as signed state (SUP-1382, SUP-1403, SUP-1405), the
+    #                standards facts (SUP-1387), the rails pass around every model
+    #                call (SUP-1394) and the version check this listing's own
+    #                issue added (SUP-1384), plus the export and import of the
+    #                signed set (SUP-1404) and four handshake and boundary
+    #                corrections (SUP-1399, SUP-1401, SUP-1402, SUP-1408, SUP-1409)
+    #   dashboard    the console: the sign-in, the door in front of every page of
+    #                the board hostname, the boundary editor on preview and apply,
+    #                history and rollback, peers, the Overview standards table and
+    #                the agent, sources and organization screens
+    #   gate         the ledger's public route (`/.well-known/cohort-agent/ledger`)
+    #                and the schemas the console and the session work added
+    #   guardrails   **new in this version.** The NeMo Guardrails sidecar, which is
+    #                why this is the first listing that can declare its digest at
+    #                all — and therefore the first that can put the container in
+    #                every Pod (ADR-010 §8.4)
+    #   records-mcp  rebuilt. `listing/` is in `.dockerignore` but `apps/` and
+    #                `packages/` are not and every Dockerfile starts from
+    #                `COPY . .`, so a change under either busts its build cache;
+    #                nothing under `apps/records-mcp/` changed in these 33 commits
     #
-    #   dashboard    69 entries — the application: the Session Room, the
-    #               Console, the Receipts and Verify screens, the transcript
-    #               page, their chunks, the prerendered pages and the
-    #               stylesheet, plus the Next.js `BUILD_ID` they are named after
-    #   node         41 entries — `console/console.service`,
-    #               `handshake/inbound-handshake.service`,
-    #               `session/session-projection` and `session-view`, their
-    #               compiled output, and `@cohort-agent/boundary`'s `entities`
-    #               and `@cohort-agent/schemas`' `console` and `session`
-    #   gate         11 entries — `@cohort-agent/schemas`' compiled `console`
-    #               and `session`: the gate is in that package's dependents, so
-    #               the new schemas are in its image although nothing under
-    #               `apps/gate/` changed
-    #   records-mcp   2 entries — `.modules.yaml` and
-    #               `.pnpm-workspace-state-v1.json`, one timestamp each: the
-    #               same software built again
-    #
-    # An image build here is not reproducible to the byte — two layers whose
-    # content is identical entry for entry still came out with different blob
-    # digests — which is the whole reason a digest is copied from the run that
-    # pushed it and never recomputed.
+    # Unlike 0.1.8, this version is **not** a re-render of its predecessor with
+    # different image references: the Pod gains a container, a volume and a mount,
+    # the chart gains a `PersistentVolumeClaim` and a third Secret, and the public
+    # ConfigMap gains the console's origin. That is chart `0.2.0` (its own
+    # `Chart.yaml` says what changed), and it is why the number below had to be
+    # measured again from scratch rather than diffed against 0.1.8's snapshot.
     #
     # Pinned by digest and not by `:main-<sha>`, and not as a formality: a tag is
     # a name a registry may point anywhere, so a moving tag leaves these
@@ -250,13 +260,15 @@ components:
     # this deployment runs.
     images:
       - name: ghcr.io/super-protocol/cohort-agent/gate
-        digest: sha256:1f943648ce79b491b7234015558ce1dcb512bbfd49fbb6ea924f7accc7bde0a3
+        digest: sha256:ecff6bd1636692d8086b54f84b7ef11d3a31c123defa2c41295429aac2550fc1
       - name: ghcr.io/super-protocol/cohort-agent/node
-        digest: sha256:79340bc8f5847edcb9e00b75239823339e07ce53be5cc2b8ca66ae85c99664f2
+        digest: sha256:6ce7d3629edd7290a5776546e62e484d4385c69ef1abdf55dc8dbabf3730e53b
       - name: ghcr.io/super-protocol/cohort-agent/records-mcp
-        digest: sha256:e4a986dfb23754dea679099bcdffb38bc620a5d217275b64e92cceeb2ff4eafc
+        digest: sha256:bcb609f7cb8a0e00225437f3b6bc691605dc7dd415317615b2459e40493a9a57
+      - name: ghcr.io/super-protocol/cohort-agent/guardrails
+        digest: sha256:0d0b09a6e65d8917c9e7d7e91dcc502062df275a76e9c72ae5ff6a7e1fef79c8
       - name: ghcr.io/super-protocol/cohort-agent/dashboard
-        digest: sha256:0f326784c56624f23833f0253360b78b54ce11960a3a2b034e917164b7261077
+        digest: sha256:53d9dd72f0ee2c667845ceaecf94a0807777b794aa35b9f49a1f6a6c43e7e716
     deployment:
       values:
         base:
@@ -285,6 +297,32 @@ components:
           # the bundle that proves it was refused is missing the node that was
           # refused.
           sessionId: s-cohort
+          # On, and for the same reason `dashboard.enabled` is on: the sidecar is a
+          # container in the Pod, so a deployment that runs it renders a different
+          # Pod spec — and a different evidence digest — from one that does not,
+          # and the listing has to say which (ADR-010 §8.4). This is the first
+          # version whose declared images can name a `guardrails` digest, because a
+          # digest is copied from the build that pushed it and never invented, so
+          # it is the first that can turn the flag on.
+          #
+          # It is on in **every** deployment of this version, the four laboratories
+          # included, although only the Clinic's pack names a model. A laboratory's
+          # rails Secret is empty, the container comes up inert — serving no
+          # configuration, as `records-mcp` does with no dataset — and the node runs
+          # without rails and says so. The alternative, a flag per role, is two Pod
+          # specs for one listing version, which is the one property
+          # `expectedDigest` rests on.
+          guardrails:
+            enabled: true
+          # `state` is left at the chart's own values — a 1Gi `ReadWriteOnce` claim
+          # at `/var/lib/cohort/state` on the cluster default StorageClass, which on
+          # both recording clouds is `local-path` and is the only class the platform
+          # ships (ADR-010 Q18). They are in the chart rather than here because they
+          # are in the Pod spec and in the claim, and therefore in this version's
+          # digest: pinning the chart version pins them, and a second copy here
+          # would be a second place for them to disagree. The size cannot be changed
+          # after creation — a PVC whose `requests.storage` moves fails the apply —
+          # so it is permanent for this listing version.
           dashboard:
             # Fixed, never a parameter. The board is a container in the Pod and a
             # second host in the Ingress, so a deployment that serves one renders
@@ -315,16 +353,19 @@ components:
           images:
             gate:
               repository: ghcr.io/super-protocol/cohort-agent/gate
-              digest: sha256:1f943648ce79b491b7234015558ce1dcb512bbfd49fbb6ea924f7accc7bde0a3
+              digest: sha256:ecff6bd1636692d8086b54f84b7ef11d3a31c123defa2c41295429aac2550fc1
             node:
               repository: ghcr.io/super-protocol/cohort-agent/node
-              digest: sha256:79340bc8f5847edcb9e00b75239823339e07ce53be5cc2b8ca66ae85c99664f2
+              digest: sha256:6ce7d3629edd7290a5776546e62e484d4385c69ef1abdf55dc8dbabf3730e53b
             recordsMcp:
               repository: ghcr.io/super-protocol/cohort-agent/records-mcp
-              digest: sha256:e4a986dfb23754dea679099bcdffb38bc620a5d217275b64e92cceeb2ff4eafc
+              digest: sha256:bcb609f7cb8a0e00225437f3b6bc691605dc7dd415317615b2459e40493a9a57
+            guardrails:
+              repository: ghcr.io/super-protocol/cohort-agent/guardrails
+              digest: sha256:0d0b09a6e65d8917c9e7d7e91dcc502062df275a76e9c72ae5ff6a7e1fef79c8
             dashboard:
               repository: ghcr.io/super-protocol/cohort-agent/dashboard
-              digest: sha256:0f326784c56624f23833f0253360b78b54ce11960a3a2b034e917164b7261077
+              digest: sha256:53d9dd72f0ee2c667845ceaecf94a0807777b794aa35b9f49a1f6a6c43e7e716
 
 outputs:
   - id: identityDocument
@@ -342,10 +383,43 @@ outputs:
     type: url
     value: "https://{{ params.hostname }}/.well-known/swarm-evidence"
 
+  # The organization's ledger: the chain of generation records, each signed by the
+  # organization signing key the node generated inside the confidential environment,
+  # and the applied receipts under them (ADR-010 §3.8).
+  #
+  # Unauthenticated on purpose, and on the node's hostname rather than the board's:
+  # a peer asked to believe "every change to this boundary is an applied receipt"
+  # has to be able to fetch the receipts, and it reads them before it trusts any
+  # screen. What travels here is hashes, opaque subject hashes, roles and
+  # timestamps — never a prompt, a record or a person's name. A deployment whose
+  # pack names no identity provider applies nothing and publishes no ledger, and
+  # this path answers 404 there.
+  - id: ledger
+    title: Organization ledger
+    type: url
+    value: "https://{{ params.hostname }}/.well-known/cohort-agent/ledger"
+
   - id: board
     title: Board
     type: url
     value: "https://{{ params.dashboardHostname }}"
+
+  # The operator console, on the same host as the board and behind the same door.
+  # A separate entry rather than a second name for the board, because they are two
+  # destinations: the board is what this organization's session looks like, and
+  # this is where its boundary, peers, sessions, data sources and settings are
+  # changed.
+  #
+  # Where the pack names an identity provider, **every page of this hostname asks
+  # for a sign-in**, the board's own root included (ADR-010 §1.5) — so this URL is
+  # the sign-in for a deployment that has one. Where the pack names none, both
+  # entries are the read-only product of ADR-009 and nothing asks for anything,
+  # which is the path the recording depends on and which this version does not
+  # remove.
+  - id: console
+    title: Operator console
+    type: url
+    value: "https://{{ params.dashboardHostname }}/console"
 
   - id: peerSetup
     title: Give this node to a peer
@@ -355,44 +429,76 @@ outputs:
   - id: unauthenticatedSurface
     title: What this deployment serves without authentication
     type: string
-    value: "The identity document, the Agent Card and the two handshake endpoints on {{ params.hostname }} are open on purpose: they are what a caller has to be able to read before it trusts anything here. /a2a is refused without the session a completed handshake hands out, and the node, the records server and their internal endpoints are bound to loopback with no Service and no container port. If you put an auth proxy in front of this hostname, exclude /.well-known/ and /a2a/handshake/ from it — a redirect on the identity path reads to a peer as an attestation failure."
+    value: "The identity document, the Agent Card, the organization ledger under /.well-known/cohort-agent/ledger and the two handshake endpoints on {{ params.hostname }} are open on purpose: they are what a caller has to be able to read before it trusts anything here — the ledger is how a peer checks that a boundary this organization changed was changed by an applied receipt and not by an assertion, and it carries hashes, opaque subject hashes, roles and timestamps and nothing a person is identified by. /a2a is refused without the session a completed handshake hands out, and the node, the records server, the rails sidecar and their internal endpoints are bound to loopback with no Service and no container port. The board hostname is the operator console and is a different matter: where the pack names an identity provider every page of it asks for a sign-in, and the node re-checks the token on every document it serves. If you put an auth proxy in front of the node's hostname, exclude /.well-known/ and /a2a/handshake/ from it — a redirect on the identity path reads to a peer as an attestation failure."
 
 evidence:
   # ---------------------------------------------------------------------------
-  # Measured, not derived — two real deployments of `0.1.8-rc.1`, which renders
-  # exactly what this version renders, on 2026-12-30:
+  # Measured, not derived — two real deployments of `0.2.0-rc.1`, which renders
+  # exactly what this version renders, on 2026-12-31:
   #
-  #   Clinic        `cohort-rec-a`, deployment 30a4d943-f213-432e-98d1-dcaa1ea0bae3
-  #   Laboratory A  `cohort-rec-b`, deployment 01673179-8d47-4028-a0df-1e96b0970474
+  #   Clinic        `cohort-rec-a`, deployment c2415b62-1a10-45d1-bb5b-05838007cecd
+  #   Laboratory A  `cohort-rec-b`, deployment 2f8b4206-ce67-4378-8be4-754d5ceeaa89
   #
   # Two organizations, two clouds, two namespaces, two pairs of hostnames, two
   # officer keys, two signed packs and two policy sets — and the published
-  # snapshots are **byte-identical**: 9 resources, 9,976 bytes, the same number
+  # snapshots are **byte-identical**: 10 resources, 12,069 bytes, the same number
   # on both. Read from the cloud (`GET …/deployments/<id>/evidence`), not from
   # the marketplace's pre-apply render, which is a different number and the
   # reason this comment names its source (SUP-1269).
   #
-  # Both were then re-pointed at this version with `adopt-listing-version` and
-  # both report `matchesExpected: true` against the number below, which is the
-  # one check that reads a declaration rather than a render.
+  # The Clinic of this measurement carries a real Confidential Router endpoint
+  # with its key in `credentials` and — new here — the rails configuration its
+  # officer signed, so one of the two ran the `guardrails` sidecar with rails and
+  # the other ran it inert, as a laboratory does. **Both published the same
+  # number.** That is §8.4 witnessed rather than asserted: the container is in the
+  # Pod either way, so the Pod spec does not differ by role.
   #
-  # 0.1.7 measured `9221d71d…` over the same nine resources and the same 9,976
-  # bytes. **This version renders byte for byte what 0.1.7 renders apart from
-  # four image references** — diffed resource by resource against a live 0.1.7
-  # deployment's own published snapshot, not against a local render — and is a
-  # different number because those four references are in the render. Three of
-  # them moved for a reason in the source and one is a rebuild (the pin comment
-  # above says which, and how that was checked). The chart, the values, the
-  # session and the poll interval are 0.1.7's, unchanged.
+  # **Both packs name an identity provider**, which is what makes this a
+  # measurement of the operator console rather than of 0.1.8 with new images: each
+  # node sealed its state onto the claim, bootstrapped generation 0 and published
+  # `console.initialised` with `reason: state.absent`, signed by the organization
+  # signing key it had just generated — read back from
+  # `/.well-known/cohort-agent/ledger/provenance.json` on both. The board hostname
+  # answers `307 → /sign-in` on its root, which is the door of §1.5 in front of
+  # every page. **The claim is `Bound` within the bring-up** (Q18): a Pod whose
+  # `ReadWriteOnce` claim had not bound would sit `Pending` on `FailedScheduling`,
+  # and all four measurement Pods came up `Running` with five ready containers and
+  # zero restarts.
+  #
+  # Zero restarts is also what says the node's new start-up check works against a
+  # real container rather than a stand-in: a node whose pack signs rails now asks
+  # the sidecar which library version it runs and refuses to start when the two
+  # disagree (ADR-010 §8a, SUP-1384). The Clinic's pack signs NeMo Guardrails
+  # 0.25.0, the image installs 0.25.0, and the node came up first time.
+  #
+  # **The claim object itself is not in the snapshot.** The platform collects ten
+  # kinds here — ConfigMap, Deployment, Ingress, RoleBinding, three Secrets,
+  # Service and two ServiceAccounts — and `PersistentVolumeClaim` is not among
+  # them, as `Job` is not (marketplace authoring guide). What *is* attested is the
+  # Deployment's volume, which names the claim and mounts it at
+  # `/var/lib/cohort/state` in `gate`, `node` and `dashboard`; the claim's own size
+  # and StorageClass are not. That is a fact about the platform rather than a
+  # choice here, and it does not weaken what the digest claims: the sealed state is
+  # defended by the envelope under `credentials.stateKey` and by the chain in the
+  # published ledger, never by the claim's manifest (§3.2, §6).
+  #
+  # 0.1.8 measured `b552a2ea…` over 9 resources and 9,976 bytes. This version is
+  # **not** a re-render of it: the Pod gains the `guardrails` container and the
+  # state volume, the chart gains the claim and the rails Secret, and the public
+  # ConfigMap gains the console's origin — the tenth resource in the list above is
+  # that Secret. So the number moved for the whole of chart `0.2.0` and five image
+  # references at once, and there was no honest way to diff it against 0.1.8's
+  # snapshot resource by resource, which is what 0.1.8 itself could do against
+  # 0.1.7.
   #
   # What it costs to keep true: any change to the chart, to a pinned image, or to
-  # what the values render re-measures this. It is declared on 0.1.8 rather than
-  # on the `0.1.8-rc.1` that was measured because the marketplace leaves an
+  # what the values render re-measures this. It is declared on 0.2.0 rather than
+  # on the `0.2.0-rc.1` that was measured because the marketplace leaves an
   # already-published version alone, so a number added in place would never reach
   # it (SUP-108) — and a prerelease label rather than a patch bump because the
   # recorded session and the public catalog have to ship ONE version. The render
-  # is identical: same chart 0.1.1, same four image digests, same values.
-  expectedDigest: "b552a2eaade31954b4c4424dbedbd816de50a4b7d1b9662bcd72b16c3f72efa6"
+  # is identical: same chart 0.2.0, same five image digests, same values.
+  expectedDigest: "1cca0e0501fc1d50260316e6d635de54bcd4d1c354cfd8542a559eea53301c7a"
   # ---------------------------------------------------------------------------
   # The exclusions are a property of the chart rather than of the measurement:
   # they name the fields that carry the hostnames the operator chose, which is

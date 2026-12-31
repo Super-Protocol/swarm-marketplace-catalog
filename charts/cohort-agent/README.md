@@ -1,9 +1,9 @@
 # `cohort-agent` chart
 
 One Cohort Agent node: one Pod with `gate`, `node` and `records-mcp` — and
-`dashboard` when a deployment asks for it — one Service, one Ingress on the
-chosen hostname, a ConfigMap that carries the hostname and two Secrets that carry
-everything organization-specific.
+`guardrails` and `dashboard` when a deployment asks for them — one Service, one
+Ingress on the chosen hostname, a ConfigMap that carries the hostname and the
+Secrets that carry everything organization-specific.
 
 A first cut, landed in SUP-1269 so that the first real node pair could be
 deployed on the development cloud before the recording clouds existed. SUP-1251
@@ -17,7 +17,7 @@ it.
 | `hostname` | The host this node answers on. Its Deployment Evidence is published there, every handshake proof is bound to it, and it is the node's SPIFFE trust domain. Nothing here guesses it. |
 | `organizationPack` | The signed organization pack, as a JSON string. Sensitive. |
 | `images.*.digest` | One digest per image. The listing declares them and the marketplace rewrites the spec to them. |
-| `imagePullSecret.dockerconfigjson` or `.name` | Only until the GHCR packages go public with the repository (SUP-1260, ADR-007 item 4). |
+| `imagePullSecret.dockerconfigjson` or `.name` | Optional. The GHCR packages are public and pull anonymously, so a deployment needs no pull secret; these values remain for a private mirror (SUP-1260, ADR-007 item 4). |
 | `dashboard.*` | The demo dashboard, off by default. See below. |
 
 ## The pack is the whole of the organization
@@ -49,7 +49,13 @@ evidence digest, the dataset pointer, the officer's public key — and, under
 The chart writes `pack.json` from those bytes **unaltered** — base64 of the
 string it was given, never a re-serialisation — because a pack is the document a
 sceptic diffs against what the officer signed. `policies` is read out of it to
-fill the second Secret, which the node reads as a directory.
+fill the second Secret, which the node reads as a directory, and `guardrails` —
+where the pack carries one — fills a third, which the `guardrails` container reads
+as a directory and the node hashes against the value the officer signed
+(ADR-010 §8.2). Three Secrets rather than one because a Secret key may not contain
+`/`, so one Secret would mount both directories in one flat path; mounting one
+Secret twice needs an `items` list, and a per-organization key list in the Pod
+spec is a per-organization digest.
 
 The node refuses to start on a pack whose trust section is unsigned, signed by
 another officer or edited after signing, and on a policy set whose files do not
@@ -90,11 +96,30 @@ Two other things that deployment taught, both now asserted by `../tests/run.sh`:
   and what an operator sees is a hostname answering 503. The first render of this chart broke that
   rule.
 - **A container that exits is a Pod that restarts forever.** `records-mcp` is inert, not absent;
-  it serves `/healthz` on localhost and stays up.
+  it serves `/healthz` on localhost and stays up. `guardrails` does the same where the pack signs
+  no rails: it serves `/v1/rails/configs` as an empty list rather than exiting, so one readiness
+  probe covers an organization with a model and a laboratory without.
 
 A third is not the chart's to fix: nothing outside the Pod can reach `/internal/*` on a published
 cluster space, which is what makes the gate's monopoly real and also means a handshake has to be
 started by the node itself (architecture 2.3 and 2.7).
+
+## The rails sidecar
+
+`guardrails.enabled` puts a fourth container in the Pod: NeMo Guardrails, running
+the input and output rails the officer signed (ADR-010 §8). It is off by default
+for the reason the dashboard is — a container in the Pod changes the Deployment
+spec and therefore this listing version's evidence digest, so a deployment that
+turns it on is a different measured version and the listing has to say which. The
+`0.2.0` listing (SUP-1384) is the one that turns it on.
+
+Its only caller is `node`, over loopback, and its only callee is `node`, over
+loopback: `COHORT_NODE_RELAY_URL` is the node's `POST /internal/model/complete`,
+which the node answers only while it is waiting on a completion of its own. The
+Confidential Router is reached by the node and by nothing else.
+
+A node whose pack signs a rails configuration and whose Pod has no sidecar
+**refuses to start**, so the pack's claim and the Pod cannot silently disagree.
 
 ## The demo dashboard
 
@@ -141,8 +166,8 @@ With the dashboard enabled, its own hostname routes to its own port and serves
 one read-only page and the stream behind it. It is on a second host rather than a
 path so that nothing about a screen sits in front of the handshake.
 
-`node` and `records-mcp` bind `127.0.0.1` and have no container port and no
-Service. That is what makes "the gate is the only way in" a boundary rather than
+`node`, `records-mcp` and `guardrails` bind `127.0.0.1` and have no container
+port and no Service. That is what makes "the gate is the only way in" a boundary rather than
 a convention — `/internal/identity`, `/internal/exchange`, `/internal/a2a` and
 `/internal/handshake/initiate` are reachable from inside the Pod and from nowhere
 on the network.
