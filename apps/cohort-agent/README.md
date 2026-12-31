@@ -47,16 +47,23 @@ Three values are fixed in this definition rather than asked, for the same reason
 
 ## `evidence.expectedDigest`
 
-`6aebb6db0e35dc152260b0ec98f84ca3d4bce68ee2e7171796c2527d821ba7b5`, measured on 2026-12-28 under
-the prerelease label `0.1.6-rc.1`, which renders exactly what 0.1.6 renders.
+`b552a2eaade31954b4c4424dbedbd816de50a4b7d1b9662bcd72b16c3f72efa6`, measured on 2026-12-30 under
+the prerelease label `0.1.8-rc.1`, which renders exactly what 0.1.8 renders.
 
-It comes from three real deployments — a Pharma on one recording cloud, a Clinic and a Laboratory
-on another: three organizations, two clouds, three namespaces, three pairs of hostnames, three
-officer keys, three signed packs and three policy sets. The published snapshots are
-**byte-identical**: 9 resources, 9,976 bytes, the same number on all three. Then every one of the
-three had its whole pack and policy set re-signed and swapped in — `unpublish → reconfigure →
-publish`, a full re-render — and the number did not move. That is what `evidence.exclude` claims
-for the hostname, witnessed for the whole of the pack.
+It comes from two real deployments — a Clinic on one recording cloud and a Laboratory on another:
+two organizations, two clouds, two namespaces, two pairs of hostnames, two officer keys, two
+signed packs and two policy sets. The published snapshots are **byte-identical**: 9 resources,
+9,976 bytes, the same number on both. Both were then re-pointed at this version and both report
+`matchesExpected: true` against the number above, which is the one check that reads a declaration
+rather than a render.
+
+0.1.6 measured `6aebb6db…` and 0.1.7 `9221d71d…` over the same nine resources and the same 9,976
+bytes. This version renders what 0.1.7 renders apart from four image references, and is a
+different number because those references are in the render. What 0.1.6's deployments witnessed —
+every one of them re-signed with its own pack and policy set swapped in, a full re-render, and the
+number unmoved — is what `evidence.exclude` claims for the hostname, and it holds for this version
+for the same reason: nothing about which organization a deployment is reaches anything but a
+Secret.
 
 Read from the cloud (`GET …/deployments/<id>/evidence`), not from the marketplace's pre-apply
 render, which is a different number.
@@ -71,8 +78,16 @@ digest.
 
 `Super-Protocol/cohort-agent`, under `listing/`. This directory and `charts/cohort-agent` are a
 mirror of it: `app.yaml` is byte-identical to `listing/app.yaml` at the revision the version was
-measured on, and the chart is byte-identical to `listing/chart`. A change starts there, is
-re-measured there, and arrives here as a new version — never as an edit to a published one.
+measured on, and the chart to `listing/chart` at the revision chart 0.1.1 was published from. A
+change starts there, is re-measured there, and arrives here as a new version — never as an edit to
+a published one.
+
+The chart is pinned to the revision rather than to upstream's tree on purpose. `publish-charts.yml`
+repackages every chart on every push and `helm package` overwrites the archive of the version it
+names, so mirroring an edit to a chart whose version has not moved would republish `0.1.1` with
+different bytes into a repository the deployments pinned to it treat as append-only. Upstream has
+one such edit outstanding — a row of `chart/README.md` on pull secrets, which the GHCR packages
+going public made stale — and it waits for a chart version rather than travelling with a listing.
 
 That repository also carries the checks a catalog has no reason to know about: that the chart
 version the listing pins is the chart in its tree, that the image allow-list is exactly what the

@@ -32,12 +32,18 @@ What is checked, per pin:
      subject is the declared digest under the declared name. The signed bundle is
      fetched from the registry first and from the GitHub API second — see
      TRANSPORTS, where the private-source-repository problem is written down.
-  3. Every first-party pin a listing bundles agrees about the source commit. A
+  3. Every first-party pin a listing bundles could have come from one source
+     revision: the pins' attested commit sets, per source repository, intersect. A
      train is one source revision; a half-rebased re-pin — one chart moved, its
      sibling left behind — is the realistic mistake, and it renders, lints and
-     deploys.
-  4. The attestation names a revision at all, and one digest carrying attestations
-     from two commits fails: the claim a reviewer reads then has no single answer.
+     deploys. Sets rather than one commit each, because a digest can honestly
+     carry several (4).
+  4. The attestation names a revision at all. Several attestations naming several
+     revisions of the one repository do not fail: the same bytes built again from
+     a byte-identical context are attested again under the later commit, and both
+     statements are true of them. Every commit is carried into the verdict and
+     printed, so what a reviewer reads is "built at any of these", and 3 is what
+     decides whether the bundle has a revision in common.
 
 Third-party images are reported, not attested: nothing in Super-Protocol signs
 `ollama/ollama`. They appear in the table marked as such, so the verdict says
@@ -55,8 +61,15 @@ preference.
     scripts/verify-pins/verify_pins.py --record <file>       # record a replay file
 
 Exit status is 0 when every pin is accounted for and 1 otherwise; every failure
-line names the file, the key path and the digest, because "verify-pins failed" on
-its own sends the reader back to re-running it by hand.
+line names the listing or chart **and its version**, the file, the key path, the
+digest, and what the rest of that bundle traced to, because "verify-pins failed"
+on its own sends the reader back to re-running it by hand. The version and the
+train are the two the reader could not get from the line before: `main` was red
+for three days over `cohort-agent`'s four digests and the log said only that the
+registry had no attestation for them, where the fact that settles it is that the
+version pinned there was 0.1.6 and that *nothing* in it traced to a commit — the
+signature of a listing pinned to images built before its repository attested
+anything, rather than of one stale pin (SUP-1396).
 """
 
 from __future__ import annotations
@@ -192,7 +205,18 @@ class Bundle:
 
     name: str
     kind: str  # "listing" or "chart"
+    # `metadata.version` of the listing, or `version` of the chart. Carried because a
+    # failure line naming only `listing cohort-agent` says nothing a reader can act on:
+    # the catalog holds one version of each listing at a time, so the question a red
+    # `main` opens is always "which version is pinned here, and is it the one upstream
+    # measured" — and answering it meant opening the file (SUP-1396). Empty when the
+    # document declares none; a fixture tree need not.
+    version: str = ""
     pins: list[Pin] = field(default_factory=list)
+
+    @property
+    def where(self) -> str:
+        return f"{self.kind} {self.name} {self.version}".rstrip()
 
 
 @dataclass(frozen=True)
@@ -325,6 +349,18 @@ def image_blocks(node: object, path: list[str]) -> list[tuple[str, dict]]:
     return found
 
 
+def declared_version(document: object) -> str:
+    """The `version` of a listing's `metadata` or of a `Chart.yaml`, as a string.
+
+    YAML will hand back `0.1.6` as a float and `1.2.3` as a string, so an unquoted
+    version has to be stringified here rather than interpolated and hoped over —
+    a failure line reading `listing cohort-agent 0.1` would be worse than one
+    naming no version at all.
+    """
+    version = (document or {}).get("version") if isinstance(document, dict) else None
+    return "" if version is None else str(version).strip()
+
+
 def chart_pins(root: Path, chart: str) -> list[Pin]:
     values_path = root / "charts" / chart / "values.yaml"
     if not values_path.exists():
@@ -380,7 +416,7 @@ def read_catalog(root: Path) -> Catalog:
     for app_yaml in sorted((root / "apps").glob("*/app.yaml")):
         listing = app_yaml.parent.name
         definition = yaml.safe_load(app_yaml.read_text()) or {}
-        bundle = Bundle(name=listing, kind="listing")
+        bundle = Bundle(name=listing, kind="listing", version=declared_version(definition.get("metadata")))
         own = listing_pins(listing, definition)
         bundle.pins += own
         declared: dict[str, set[str]] = {}
@@ -402,7 +438,9 @@ def read_catalog(root: Path) -> Catalog:
         chart = values_path.parent.name
         if chart in bundled_charts:
             continue
-        catalog.bundles.append(Bundle(name=chart, kind="chart", pins=chart_pins(root, chart)))
+        chart_yaml = values_path.parent / "Chart.yaml"
+        version = declared_version(yaml.safe_load(chart_yaml.read_text())) if chart_yaml.exists() else ""
+        catalog.bundles.append(Bundle(name=chart, kind="chart", version=version, pins=chart_pins(root, chart)))
 
     return catalog
 
@@ -541,9 +579,18 @@ class Verifier:
 class Verdict:
     pin: Pin
     status: str  # "ok", "listing-pinned", "third-party" or "FAIL"
-    commit: str = ""
+    # Every source commit the attestations of this digest name, sorted. Plural because
+    # one digest can honestly have several: a build that comes out byte for byte the same
+    # at a later commit is attested again under that commit, and both statements are true
+    # of the same bytes. See `verify_pin`.
+    commits: tuple[str, ...] = ()
     workflow: str = ""
     detail: str = ""
+
+    @property
+    def commit(self) -> str:
+        """The commit(s) to print. One for almost every pin; several for a reproduced build."""
+        return ", ".join(self.commits)
 
 
 def verify_listing_pinned(pin: Pin, reference: Reference, installers: list[Installer]) -> Verdict:
@@ -657,31 +704,92 @@ def verify_pin(pin: Pin, verifier: Verifier, installers: list[Installer]) -> Ver
                 ),
             )
 
-    commits = sorted({attestation.commit for attestation in attestations})
-    if len(commits) > 1:
-        # One digest, two source revisions: a rebuild that produced byte-identical
-        # layers at a later commit, or a re-pushed release (SUP-316). Whichever it
-        # is, "the revision this digest came from" has no single answer, so the
-        # claim a reviewer would read cannot be made.
-        return Verdict(pin, "FAIL", detail=f"{len(attestations)} attestations disagree about the commit: {', '.join(commits)}")
+    # One digest, several source revisions, and every one of them carried: a build that
+    # came out byte for byte the same at a later commit is attested again under that
+    # commit, and both statements are true of the same bytes.
+    #
+    # This used to be a failure, on the reading that "the revision this digest came from"
+    # then has no single answer. It is not the re-pushed release SUP-316 is about — that
+    # one re-points a *tag* at freshly built bytes, which is a different digest and
+    # reaches this gate as a digest nothing attests. What it is, is `cohort-agent`: its
+    # `.dockerignore` excludes `listing/` and `docs/`, the Images workflow runs on every
+    # push to `main`, and so the commit that re-pins the listing rebuilds the images it
+    # has just pinned from a byte-identical context — `gate` and `node` of 0.1.8 came out
+    # the same and were attested a second time, two days before the catalog mirrored them
+    # (SUP-1396). Failing that is failing a *reproducible build*, which is the one
+    # property this whole gate would like our images to have.
+    #
+    # What is not weakened: every attestation in the list has already been held to the
+    # declared subject under the declared name, to a signing certificate that names a
+    # commit, and to a predicate that agrees with it. They are read from one source
+    # repository, because that is what the lookup derived from the image path. So the
+    # claim a reviewer reads is still exactly as strong per attestation; it is now "built
+    # at any of these revisions of this repository" rather than "at this one". Where that
+    # matters is the train below, which asks whether the bundle shares a revision — and
+    # takes the sets rather than the single answer it used to assume.
+    commits = tuple(sorted({attestation.commit for attestation in attestations}))
+    return Verdict(pin, "ok", commits=commits, workflow=attestations[0].workflow)
 
-    return Verdict(pin, "ok", commit=commits[0], workflow=attestations[0].workflow)
 
+@dataclass
+class Train:
+    """The attested pins of one bundle from one source repository, and the revisions they share.
 
-def trains_of(verdicts: list[Verdict]) -> dict[str, dict[str, list[Verdict]]]:
-    """The attested pins of one bundle, by source repository and then by commit.
+    One bundle is one source revision — per source repository: a listing bundling images
+    from two repositories of ours cannot share a commit between them, and holding it to
+    one would be wrong rather than strict.
 
-    One bundle is one source revision — per source repository: a listing bundling
-    images from two repositories of ours cannot share a commit between them, and
-    holding it to one would be wrong rather than strict. More than one commit under
-    a single repository is the half-rebased re-pin this gate exists to catch.
+    `shared` is the intersection of the pins' own commit sets, not a single commit each
+    of them must name. A digest attested at two revisions — the same bytes, built again
+    from a byte-identical context — is one pin that two revisions are true of, so the
+    question "could this bundle have been built from one revision" is answered by whether
+    anything is left after intersecting, and not by whether every set has one member. An
+    empty intersection is the half-rebased re-pin this gate exists to catch, and stays a
+    failure; `cohort-agent` 0.1.8, whose `gate` and `node` were rebuilt byte for byte by
+    the commit that re-pinned the listing, is not one and used to read as four (SUP-1396).
     """
-    trains: dict[str, dict[str, list[Verdict]]] = {}
+
+    verdicts: list[Verdict] = field(default_factory=list)
+    shared: tuple[str, ...] = ()
+
+
+def trains_of(verdicts: list[Verdict]) -> dict[str, Train]:
+    trains: dict[str, Train] = {}
     for verdict in verdicts:
         if verdict.status != "ok" or not verdict.pin.reference:
             continue
-        trains.setdefault(verdict.pin.reference.source_repository, {}).setdefault(verdict.commit, []).append(verdict)
+        trains.setdefault(verdict.pin.reference.source_repository, Train()).verdicts.append(verdict)
+    for train in trains.values():
+        shared = set(train.verdicts[0].commits)
+        for verdict in train.verdicts[1:]:
+            shared &= set(verdict.commits)
+        train.shared = tuple(sorted(shared))
     return trains
+
+
+def traced_to(bundle: Bundle, trains: dict[str, Train], pin: Pin) -> str:
+    """What the rest of this bundle traced to in the same source repository, for a failure line.
+
+    The one fact that tells the two shapes of break apart, and the reason a reader had
+    to open the files to get it. A digest that fails beside siblings all attested to one
+    commit is a stale or half-rebased re-pin, and that commit is where the re-pin
+    stopped. A digest that fails with no attested sibling at all is a whole listing
+    version nothing vouches for — `cohort-agent` 0.1.6 declared digests built at a commit
+    before this repository attested anything (SUP-1305), so all four failed at once and
+    the log read as four unrelated registry errors (SUP-1396).
+
+    Only for a pin that is a real first-party digest: one that declares no digest, or
+    none this gate would look up, has no commit to be missing and the clause would say
+    nothing about it.
+    """
+    reference = pin.reference
+    if reference is None or not reference.first_party:
+        return ""
+    train = trains.get(reference.source_repository)
+    if train is None:
+        return f"; no pin of this {bundle.kind} traces to a commit in {reference.source_repository}"
+    traced = sorted({commit for verdict in train.verdicts for commit in verdict.commits})
+    return f"; the rest of this {bundle.kind} traces to {', '.join(traced)}"
 
 
 def verify(root: Path, verifier: Verifier) -> tuple[list[tuple[Bundle, list[Verdict]]], list[str]]:
@@ -692,20 +800,23 @@ def verify(root: Path, verifier: Verifier) -> tuple[list[tuple[Bundle, list[Verd
     for bundle in catalog.bundles:
         verdicts = [verify_pin(pin, verifier, catalog.installers.get(pin.chart, [])) for pin in bundle.pins]
         results.append((bundle, verdicts))
+        trains = trains_of(verdicts)
 
         for verdict in verdicts:
             if verdict.status == "FAIL":
-                failures.append(f"{bundle.kind} {bundle.name} — {verdict.pin.where}: {verdict.detail}")
-
-        for source_repository, commits in trains_of(verdicts).items():
-            if len(commits) > 1:
                 failures.append(
-                    f"{bundle.kind} {bundle.name} — pins from {source_repository} attest to "
-                    f"{len(commits)} different commits:\n"
+                    f"{bundle.where} — {verdict.pin.where}: {verdict.detail}"
+                    + traced_to(bundle, trains, verdict.pin)
+                )
+
+        for source_repository, train in trains.items():
+            if not train.shared:
+                failures.append(
+                    f"{bundle.where} — pins from {source_repository} share no source commit, "
+                    f"so this {bundle.kind} was never built from one revision:\n"
                     + "\n".join(
-                        f"      {commit}  {verdict.pin.where} → {verdict.pin.reference}"
-                        for commit, group in sorted(commits.items())
-                        for verdict in group
+                        f"      {verdict.commit}  {verdict.pin.where} → {verdict.pin.reference}"
+                        for verdict in sorted(train.verdicts, key=lambda verdict: verdict.commits)
                     )
                 )
 
@@ -740,7 +851,7 @@ def report(results: list[tuple[Bundle, list[Verdict]]], failures: list[str]) -> 
             lines.append(f"- {failure}".replace("\n", "<br>"))
         lines.append("")
     else:
-        lines += ["Every first-party pin traces to an attested commit, and every bundle agrees about which one.", ""]
+        lines += ["Every first-party pin traces to an attested commit, and every bundle shares one it could have been built from.", ""]
 
     lines += ["### Attested — first-party images, digest → attestation → commit", ""]
     attested = False
@@ -749,16 +860,23 @@ def report(results: list[tuple[Bundle, list[Verdict]]], failures: list[str]) -> 
         if not trains:
             continue
         attested = True
-        for source_repository, commits in sorted(trains.items()):
-            heading = ", ".join(sorted(commits))
-            lines += [f"**{bundle.kind} `{bundle.name}`** — {source_repository} @ `{heading}`", ""]
-            lines += ["| Pinned at | Image | Digest | Signer workflow |", "| --- | --- | --- | --- |"]
-            for commit in sorted(commits):
-                for verdict in commits[commit]:
-                    lines.append(
-                        f"| `{verdict.pin.where}` | `{verdict.pin.reference.name}` | "
-                        f"`{verdict.pin.digest}` | `{signer(verdict)}` |"
-                    )
+        version = f" `{bundle.version}`" if bundle.version else ""
+        for source_repository, train in sorted(trains.items()):
+            heading = ", ".join(train.shared)
+            lines += [f"**{bundle.kind} `{bundle.name}`**{version} — {source_repository} @ `{heading}`", ""]
+            # The heading is the revision the whole bundle shares; the column is each pin's
+            # own, because they are not always the one. A digest rebuilt byte for byte at a
+            # later commit carries both, and a row that showed only the shared one would
+            # hide the second attestation a reader is entitled to see.
+            lines += [
+                "| Pinned at | Image | Digest | Attested at | Signer workflow |",
+                "| --- | --- | --- | --- | --- |",
+            ]
+            for verdict in sorted(train.verdicts, key=lambda verdict: verdict.pin.where):
+                lines.append(
+                    f"| `{verdict.pin.where}` | `{verdict.pin.reference.name}` | "
+                    f"`{verdict.pin.digest}` | `{verdict.commit}` | `{signer(verdict)}` |"
+                )
             lines.append("")
     if not attested:
         lines += ["None.", ""]
@@ -813,7 +931,7 @@ def print_console(results: list[tuple[Bundle, list[Verdict]]], failures: list[st
     for bundle, verdicts in results:
         if not verdicts:
             continue
-        print(f"\n{bundle.kind} {bundle.name}")
+        print(f"\n{bundle.where}")
         for verdict in verdicts:
             pin = verdict.pin
             reference = f"{pin.name}@{pin.digest or '(no digest)'}"

@@ -1,0 +1,118 @@
+{
+  "ghcr.io/super-protocol/cohort-agent/gate@sha256:1f943648ce79b491b7234015558ce1dcb512bbfd49fbb6ea924f7accc7bde0a3": {
+    "attestations": [
+      {
+        "verificationResult": {
+          "signature": {
+            "certificate": {
+              "buildConfigURI": "https://github.com/Super-Protocol/cohort-agent/.github/workflows/image.yml@refs/heads/main",
+              "runInvocationURI": "https://github.com/Super-Protocol/cohort-agent/actions/runs/52755148111/attempts/1",
+              "sourceRepositoryDigest": "a262f388fb3b72e8aabcf12041cd626c34942a16",
+              "sourceRepositoryRef": "refs/heads/main",
+              "sourceRepositoryURI": "https://github.com/Super-Protocol/cohort-agent"
+            }
+          },
+          "statement": {
+            "predicate": {
+              "buildDefinition": {
+                "resolvedDependencies": [
+                  {
+                    "digest": {
+                      "gitCommit": "a262f388fb3b72e8aabcf12041cd626c34942a16"
+                    },
+                    "uri": "git+https://github.com/Super-Protocol/cohort-agent@refs/heads/main"
+                  }
+                ]
+              }
+            },
+            "predicateType": "https://slsa.dev/provenance/v1",
+            "subject": [
+              {
+                "digest": {
+                  "sha256": "1f943648ce79b491b7234015558ce1dcb512bbfd49fbb6ea924f7accc7bde0a3"
+                },
+                "name": "ghcr.io/super-protocol/cohort-agent/gate"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "verificationResult": {
+          "signature": {
+            "certificate": {
+              "buildConfigURI": "https://github.com/Super-Protocol/cohort-agent/.github/workflows/image.yml@refs/heads/main",
+              "runInvocationURI": "https://github.com/Super-Protocol/cohort-agent/actions/runs/52767630562/attempts/1",
+              "sourceRepositoryDigest": "f9daf045cb4898bbe4e64ba64833a94504da30f0",
+              "sourceRepositoryRef": "refs/heads/main",
+              "sourceRepositoryURI": "https://github.com/Super-Protocol/cohort-agent"
+            }
+          },
+          "statement": {
+            "predicate": {
+              "buildDefinition": {
+                "resolvedDependencies": [
+                  {
+                    "digest": {
+                      "gitCommit": "f9daf045cb4898bbe4e64ba64833a94504da30f0"
+                    },
+                    "uri": "git+https://github.com/Super-Protocol/cohort-agent@refs/heads/main"
+                  }
+                ]
+              }
+            },
+            "predicateType": "https://slsa.dev/provenance/v1",
+            "subject": [
+              {
+                "digest": {
+                  "sha256": "1f943648ce79b491b7234015558ce1dcb512bbfd49fbb6ea924f7accc7bde0a3"
+                },
+                "name": "ghcr.io/super-protocol/cohort-agent/gate"
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "ghcr.io/super-protocol/cohort-agent/node@sha256:79340bc8f5847edcb9e00b75239823339e07ce53be5cc2b8ca66ae85c99664f2": {
+    "attestations": [
+      {
+        "verificationResult": {
+          "signature": {
+            "certificate": {
+              "buildConfigURI": "https://github.com/Super-Protocol/cohort-agent/.github/workflows/image.yml@refs/heads/main",
+              "runInvocationURI": "https://github.com/Super-Protocol/cohort-agent/actions/runs/52755148111/attempts/1",
+              "sourceRepositoryDigest": "a262f388fb3b72e8aabcf12041cd626c34942a16",
+              "sourceRepositoryRef": "refs/heads/main",
+              "sourceRepositoryURI": "https://github.com/Super-Protocol/cohort-agent"
+            }
+          },
+          "statement": {
+            "predicate": {
+              "buildDefinition": {
+                "resolvedDependencies": [
+                  {
+                    "digest": {
+                      "gitCommit": "a262f388fb3b72e8aabcf12041cd626c34942a16"
+                    },
+                    "uri": "git+https://github.com/Super-Protocol/cohort-agent@refs/heads/main"
+                  }
+                ]
+              }
+            },
+            "predicateType": "https://slsa.dev/provenance/v1",
+            "subject": [
+              {
+                "digest": {
+                  "sha256": "79340bc8f5847edcb9e00b75239823339e07ce53be5cc2b8ca66ae85c99664f2"
+                },
+                "name": "ghcr.io/super-protocol/cohort-agent/node"
+              }
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

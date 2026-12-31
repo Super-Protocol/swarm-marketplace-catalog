@@ -108,6 +108,7 @@ echo "verify-pins fixtures"
 # whole commit has to be in the output and not an abbreviation of it.
 case_run good-train 0 \
   "82769ff3fc764ab9c6e176280874175a4e5c09b4" \
+  "listing confidential-router 0.18.3" \
   "charts/confidential-router-api/values.yaml: image" \
   "charts/confidential-router-api/values.yaml: externalEndpoints.image" \
   "charts/confidential-router-ui/values.yaml: image" \
@@ -199,16 +200,46 @@ case_run no-predicate-commit 1 \
 case_run no-attestation 1 \
   "charts/confidential-router-api/values.yaml: image" \
   "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd" \
-  "attestation verification failed"
+  "attestation verification failed" \
+  "listing confidential-router 0.18.3 — charts/confidential-router-api/values.yaml: image" \
+  "the rest of this listing traces to 82769ff3fc764ab9c6e176280874175a4e5c09b4"
+
+# The same registry error over every first-party digest a listing declares, which is
+# not the same mistake at all: one pin failing beside an attested train is a re-pin
+# that stopped half way, and this is a whole listing version nothing vouches for —
+# `cohort-agent` 0.1.6, pinned to images built before SUP-1305 made this repository
+# attest its pushes. It kept `main` red for three days and the log named neither the
+# version nor the absent train, so the two shapes read identically (SUP-1396).
+case_run version-unattested 1 \
+  "listing cohort-agent 0.1.6 — apps/cohort-agent/app.yaml: components[cohort-agent].images[0]" \
+  "no pin of this listing traces to a commit in Super-Protocol/cohort-agent" \
+  "no attestations found in the OCI registry"
 
 # The half-rebased train: the API re-pinned, the console left on the revision
 # before it. Both digests are real, both attestations verify, and the listing
 # deploys two halves of one contract built from two different commits.
 case_run split-train 1 \
-  "pins from Super-Protocol/confidential-router attest to 2 different commits" \
+  "pins from Super-Protocol/confidential-router share no source commit" \
   "82769ff3fc764ab9c6e176280874175a4e5c09b4" \
   "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" \
   "charts/confidential-router-ui/values.yaml: image"
+
+# One digest attested at two commits, which is the same bytes built again from a
+# byte-identical context rather than two different images — `cohort-agent`'s
+# `.dockerignore` excludes `listing/`, its Images workflow runs on every push to
+# `main`, and so the commit that re-pinned the listing rebuilt and re-attested
+# `gate` and `node` exactly as they were (SUP-1396). The train is what decides it:
+# the sets intersect in the commit the listing was pinned from, so the listing was
+# built from one revision and the second attestation is a fact about it rather
+# than a contradiction. This used to be four failures on a green listing.
+case_run reproduced-rebuild 0 \
+  "listing cohort-agent 0.1.8" \
+  "a262f388fb3b72e8aabcf12041cd626c34942a16, f9daf045cb4898bbe4e64ba64833a94504da30f0" \
+  "every first-party pin traces to an attested commit"
+
+summary_says reproduced-rebuild \
+  'Super-Protocol/cohort-agent @ `a262f388fb3b72e8aabcf12041cd626c34942a16`' \
+  '| `a262f388fb3b72e8aabcf12041cd626c34942a16, f9daf045cb4898bbe4e64ba64833a94504da30f0` |'
 
 # The commit in the SLSA predicate is set by the workflow being attested; the one
 # in the signing certificate comes from the OIDC token and is not the workflow's

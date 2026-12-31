@@ -1,0 +1,24 @@
+# A fixture, not a listing. scripts/verify-pins/run.sh renders no templates from this —
+# only the image pins are read. See ../README.md.
+#
+# The shape `cohort-agent` 0.1.6 had on `main` for three days: a listing that
+# declares its own digests, pinned to images built before the repository started
+# attesting its pushes (SUP-1305), so every one of them fails at once and none of
+# them traces anywhere. The chart is left out on purpose — this listing carries
+# the pins itself, which is what makes the bundle's whole train empty rather than
+# only its listing half.
+apiVersion: swarm.cloud/v1alpha1
+kind: AppDefinition
+metadata:
+  name: cohort-agent
+  version: "0.1.6"
+components:
+  - name: cohort-agent
+    source:
+      type: helm
+      chart: cohort-agent
+    images:
+      - name: ghcr.io/super-protocol/cohort-agent/gate
+        digest: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+      - name: ghcr.io/super-protocol/cohort-agent/node
+        digest: sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee

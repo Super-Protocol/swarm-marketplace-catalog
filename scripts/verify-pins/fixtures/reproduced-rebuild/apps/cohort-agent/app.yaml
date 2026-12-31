@@ -1,0 +1,24 @@
+# A fixture, not a listing. scripts/verify-pins/run.sh renders no templates from this —
+# only the image pins are read. See ../README.md.
+#
+# `cohort-agent` 0.1.8 as the catalog mirrors it: pinned from the Images run at
+# a262f388, and with `gate` carrying a second attestation from f9daf045 — the
+# commit that re-pinned the listing, which rebuilt the image from a byte-identical
+# context because `listing/` is in that repository's `.dockerignore`. `node` was
+# not reproduced, so it carries one. The two sets intersect in a262f388, which is
+# the revision this listing was built from.
+apiVersion: swarm.cloud/v1alpha1
+kind: AppDefinition
+metadata:
+  name: cohort-agent
+  version: "0.1.8"
+components:
+  - name: cohort-agent
+    source:
+      type: helm
+      chart: cohort-agent
+    images:
+      - name: ghcr.io/super-protocol/cohort-agent/gate
+        digest: sha256:1f943648ce79b491b7234015558ce1dcb512bbfd49fbb6ea924f7accc7bde0a3
+      - name: ghcr.io/super-protocol/cohort-agent/node
+        digest: sha256:79340bc8f5847edcb9e00b75239823339e07ce53be5cc2b8ca66ae85c99664f2

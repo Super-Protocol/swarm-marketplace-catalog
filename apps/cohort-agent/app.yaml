@@ -27,7 +27,7 @@ metadata:
     by its privacy officer, and nothing in this form is a question about any of it. The node
     refuses to start on a pack signed by somebody else or edited after signing; there is no
     degraded mode.
-  version: "0.1.6"
+  version: "0.1.8"
   category: ai-agents
   sourceRepo: https://github.com/Super-Protocol/cohort-agent
   license: Apache-2.0
@@ -187,37 +187,57 @@ components:
       repoUrl: https://super-protocol.github.io/swarm-marketplace-catalog/charts
       chart: cohort-agent
       version: "0.1.1"
-    # Built from `main` at 9494f8d18515704bec670e0a1ade7389a8fab47a by the Images
-    # workflow, run 52345056342, and copied from the digest table that run
+    # Built from `main` at a262f388fb3b72e8aabcf12041cd626c34942a16 by the Images
+    # workflow, run 52755148111, and copied from the digest table that run
     # printed (ADR-007 item 4) rather than read back from a local pull — a
     # digest resolved on a developer's machine is a digest of whatever that
-    # machine had.
+    # machine had. Each of the four is also what the build-provenance
+    # attestation that run pushed names: `gh attestation verify
+    # oci://…@<digest> --repo Super-Protocol/cohort-agent` resolves to this
+    # commit for all four (SUP-1305).
     #
-    # That commit is `main` after SUP-1298 (`9494f8d`), and that commit is why
-    # this version exists: a node on 0.1.5's pin archives nothing from its policy
-    # set, because `recordPolicySet` listed the directory with `withFileTypes`
-    # and copied only the entries `Dirent.isFile()` agreed to — and the chart
-    # mounts the set from a Secret, whose entries are symlinks into `..data/`.
-    # Every node of SUP-1297's five-host session published an empty policy
-    # archive, so `verify` could replay no Cedar decision of any node and the
-    # report stopped at INCOMPLETE. SUP-108 forbids changing a published version
-    # in place, so the fix is a version rather than an edit.
+    # That commit is `main` after the four fixes the CTO gated this version on —
+    # SUP-1336 (the anchor reads as a path and a receipt key stays in its
+    # column), SUP-1337 (every screen whole at 1440), SUP-1339 (`camera` beside
+    # `lines` in `verify --json`) and SUP-1341 (the agent's conclusion persisted
+    # as node state) — plus the ten presentation fixes that landed beside them:
+    # SUP-1340, SUP-1343, SUP-1344, SUP-1345, SUP-1347, SUP-1349, SUP-1350,
+    # SUP-1352/1353 and SUP-1354, and SUP-1355, which gives the Receipts screen
+    # a running sentence and a reader that loads a verify report in the browser.
+    # 0.1.7 is pinned to `main` at 7663b71 and carries none of them; SUP-108
+    # forbids changing a published version in place, so they ship as a version
+    # rather than as an edit. The QA sweep (SUP-1314) and the re-record
+    # (SUP-1315) deploy from this one.
     #
-    # All four digests moved and only one of them for a reason in the source.
-    # That was confirmed rather than assumed, and not from the digest table —
-    # `listing/` is in `.dockerignore` but `apps/node/` is not, and every
-    # Dockerfile here starts from `COPY . .`, so a change under `apps/node`
-    # busts the build cache of all five images and a table alone cannot tell a
-    # rebuild from a change. What settles it is the pushed manifests: of the
-    # layers whose blob digest differs from 0.1.5's, unpacked and compared entry
-    # by entry, `gate` and `records-mcp` differ in exactly two pnpm bookkeeping
-    # files whose own difference is one timestamp each; `dashboard` differs in
-    # the Next.js `BUILD_ID`, which is a fresh random string per build, and the
-    # ten manifests and prerendered pages that embed it; and `node` differs in
-    # `session-bundle.service.ts`, its new spec, their compiled output and the
-    # tsbuildinfo — SUP-1298 and nothing else. An image build here is not
-    # reproducible to the byte, which is the whole reason a digest is copied from
-    # the run that pushed it and never recomputed.
+    # All four digests moved and three of them for a reason in the source. The
+    # digest table cannot say which — `listing/` is in `.dockerignore` but
+    # `apps/` and `packages/` are not, and every Dockerfile here starts from
+    # `COPY . .`, so a change under either busts the build cache of all five
+    # images and a table alone cannot tell a rebuild from a change. What settles
+    # it is the pushed manifests: of the layers whose blob digest differs from
+    # 0.1.7's, unpacked and compared entry by entry,
+    #
+    #   dashboard    69 entries — the application: the Session Room, the
+    #               Console, the Receipts and Verify screens, the transcript
+    #               page, their chunks, the prerendered pages and the
+    #               stylesheet, plus the Next.js `BUILD_ID` they are named after
+    #   node         41 entries — `console/console.service`,
+    #               `handshake/inbound-handshake.service`,
+    #               `session/session-projection` and `session-view`, their
+    #               compiled output, and `@cohort-agent/boundary`'s `entities`
+    #               and `@cohort-agent/schemas`' `console` and `session`
+    #   gate         11 entries — `@cohort-agent/schemas`' compiled `console`
+    #               and `session`: the gate is in that package's dependents, so
+    #               the new schemas are in its image although nothing under
+    #               `apps/gate/` changed
+    #   records-mcp   2 entries — `.modules.yaml` and
+    #               `.pnpm-workspace-state-v1.json`, one timestamp each: the
+    #               same software built again
+    #
+    # An image build here is not reproducible to the byte — two layers whose
+    # content is identical entry for entry still came out with different blob
+    # digests — which is the whole reason a digest is copied from the run that
+    # pushed it and never recomputed.
     #
     # Pinned by digest and not by `:main-<sha>`, and not as a formality: a tag is
     # a name a registry may point anywhere, so a moving tag leaves these
@@ -230,13 +250,13 @@ components:
     # this deployment runs.
     images:
       - name: ghcr.io/super-protocol/cohort-agent/gate
-        digest: sha256:74afb0f2318fd061993f21acb331c0ec60788d2ac01612db4949793459735e1f
+        digest: sha256:1f943648ce79b491b7234015558ce1dcb512bbfd49fbb6ea924f7accc7bde0a3
       - name: ghcr.io/super-protocol/cohort-agent/node
-        digest: sha256:a53c805d8215a5ceb5927d5bcbfe6bfedc0f2427508c28684565557f502555ad
+        digest: sha256:79340bc8f5847edcb9e00b75239823339e07ce53be5cc2b8ca66ae85c99664f2
       - name: ghcr.io/super-protocol/cohort-agent/records-mcp
-        digest: sha256:203bc6ac437e5a1dee5d8dd1817621b0b49abe5afc152ca4ae1dbdb40ad04118
+        digest: sha256:e4a986dfb23754dea679099bcdffb38bc620a5d217275b64e92cceeb2ff4eafc
       - name: ghcr.io/super-protocol/cohort-agent/dashboard
-        digest: sha256:a2eb7bb27cfa1518cb30258600570d649901da09f40586a727c24e8982cb3862
+        digest: sha256:0f326784c56624f23833f0253360b78b54ce11960a3a2b034e917164b7261077
     deployment:
       values:
         base:
@@ -295,16 +315,16 @@ components:
           images:
             gate:
               repository: ghcr.io/super-protocol/cohort-agent/gate
-              digest: sha256:74afb0f2318fd061993f21acb331c0ec60788d2ac01612db4949793459735e1f
+              digest: sha256:1f943648ce79b491b7234015558ce1dcb512bbfd49fbb6ea924f7accc7bde0a3
             node:
               repository: ghcr.io/super-protocol/cohort-agent/node
-              digest: sha256:a53c805d8215a5ceb5927d5bcbfe6bfedc0f2427508c28684565557f502555ad
+              digest: sha256:79340bc8f5847edcb9e00b75239823339e07ce53be5cc2b8ca66ae85c99664f2
             recordsMcp:
               repository: ghcr.io/super-protocol/cohort-agent/records-mcp
-              digest: sha256:203bc6ac437e5a1dee5d8dd1817621b0b49abe5afc152ca4ae1dbdb40ad04118
+              digest: sha256:e4a986dfb23754dea679099bcdffb38bc620a5d217275b64e92cceeb2ff4eafc
             dashboard:
               repository: ghcr.io/super-protocol/cohort-agent/dashboard
-              digest: sha256:a2eb7bb27cfa1518cb30258600570d649901da09f40586a727c24e8982cb3862
+              digest: sha256:0f326784c56624f23833f0253360b78b54ce11960a3a2b034e917164b7261077
 
 outputs:
   - id: identityDocument
@@ -339,47 +359,40 @@ outputs:
 
 evidence:
   # ---------------------------------------------------------------------------
-  # Measured, not derived — three real deployments of `0.1.6-rc.1`, which renders
-  # exactly what this version renders, on 2026-12-28:
+  # Measured, not derived — two real deployments of `0.1.8-rc.1`, which renders
+  # exactly what this version renders, on 2026-12-30:
   #
-  #   Pharma        `cohort-rec-a`, deployment 5aa6f190-bdd4-44d7-878a-49253c3ad3ff
-  #   Clinic        `cohort-rec-b`, deployment 6d30aa82-0b80-4150-9897-0c4c17312d91
-  #   Laboratory A  `cohort-rec-b`, deployment 78a38d60-dcf0-4503-bd97-174dd6438ca3
+  #   Clinic        `cohort-rec-a`, deployment 30a4d943-f213-432e-98d1-dcaa1ea0bae3
+  #   Laboratory A  `cohort-rec-b`, deployment 01673179-8d47-4028-a0df-1e96b0970474
   #
-  # Three organizations, two clouds, three namespaces, three pairs of hostnames,
-  # three officer keys, three signed packs and three policy sets — and the
-  # published snapshots are **byte-identical**: 9 resources, 9,976 bytes, and the
-  # same number on all three. Read from the cloud
-  # (`GET …/deployments/<id>/evidence`), not from the marketplace's pre-apply
-  # render, which is a different number and the reason this comment names its
-  # source (SUP-1269).
+  # Two organizations, two clouds, two namespaces, two pairs of hostnames, two
+  # officer keys, two signed packs and two policy sets — and the published
+  # snapshots are **byte-identical**: 9 resources, 9,976 bytes, the same number
+  # on both. Read from the cloud (`GET …/deployments/<id>/evidence`), not from
+  # the marketplace's pre-apply render, which is a different number and the
+  # reason this comment names its source (SUP-1269).
   #
-  # Then every one of the three had its whole organization pack and policy set
-  # re-signed with the number below and swapped in — `unpublish → reconfigure →
-  # publish`, which re-renders the manifests — and the digest did not move. That
-  # is the Secret placement `exclude` rests on, witnessed rather than argued: what
-  # makes a deployment one organization rather than another is in Secrets, whose
-  # data the snapshot does not carry. This measurement puts more in them than any
-  # before it — the Clinic's pack carries a real Confidential Router endpoint and,
-  # in `credentials`, its key — and the number is still the same on all three.
+  # Both were then re-pointed at this version with `adopt-listing-version` and
+  # both report `matchesExpected: true` against the number below, which is the
+  # one check that reads a declaration rather than a render.
   #
-  # 0.1.5 measured `4419bae1…` over the same nine resources and the same 9,976
-  # bytes. Not one byte of the render changed and the number did anyway, because
-  # four image digests did: `node` carries SUP-1298, and `gate`, `records-mcp`
-  # and `dashboard` were rebuilt from unchanged source (see the pin comment
-  # above, which says how that was checked). That is the whole difference between
-  # 0.1.5 and this version, and it is why a version rather than an edit: 0.1.5's
-  # node archives nothing from a Secret-mounted policy set, so the session it
-  # publishes cannot have a single Cedar decision replayed against it (SUP-1298).
+  # 0.1.7 measured `9221d71d…` over the same nine resources and the same 9,976
+  # bytes. **This version renders byte for byte what 0.1.7 renders apart from
+  # four image references** — diffed resource by resource against a live 0.1.7
+  # deployment's own published snapshot, not against a local render — and is a
+  # different number because those four references are in the render. Three of
+  # them moved for a reason in the source and one is a rebuild (the pin comment
+  # above says which, and how that was checked). The chart, the values, the
+  # session and the poll interval are 0.1.7's, unchanged.
   #
   # What it costs to keep true: any change to the chart, to a pinned image, or to
-  # what the values render re-measures this. It is declared on 0.1.6 rather than
-  # on the `0.1.6-rc.1` that was measured because the marketplace leaves an
+  # what the values render re-measures this. It is declared on 0.1.8 rather than
+  # on the `0.1.8-rc.1` that was measured because the marketplace leaves an
   # already-published version alone, so a number added in place would never reach
   # it (SUP-108) — and a prerelease label rather than a patch bump because the
   # recorded session and the public catalog have to ship ONE version. The render
   # is identical: same chart 0.1.1, same four image digests, same values.
-  expectedDigest: "6aebb6db0e35dc152260b0ec98f84ca3d4bce68ee2e7171796c2527d821ba7b5"
+  expectedDigest: "b552a2eaade31954b4c4424dbedbd816de50a4b7d1b9662bcd72b16c3f72efa6"
   # ---------------------------------------------------------------------------
   # The exclusions are a property of the chart rather than of the measurement:
   # they name the fields that carry the hostnames the operator chose, which is
