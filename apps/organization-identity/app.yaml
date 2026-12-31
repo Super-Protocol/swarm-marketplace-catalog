@@ -1,0 +1,329 @@
+apiVersion: swarm.cloud/v1alpha1
+kind: AppDefinition
+
+metadata:
+  name: organization-identity
+  title: Organization Identity Provider
+  # One paragraph, no blank lines: the card renders no markdown.
+  description: >-
+    An OpenID Connect provider for one organization, deployed next to the application it signs
+    people in to, on the same confidential cloud and with Deployment Evidence of its own.
+    Keycloak with its own database, one realm named after the organization, one confidential
+    client that admits only the Authorization Code flow with PKCE, and three roles — officer,
+    operator and viewer — carried in a `roles` claim of every token. A test user is created for
+    each role and its password is delivered as a secret output; nothing in this form asks for a
+    password, every one of them is generated. An application pins the issuer this deployment
+    prints, reads its signing keys from the JWKS endpoint beside it, and can check the
+    provider's own evidence before trusting either. Any other OpenID Connect provider works in
+    its place; this one is for organizations that have none.
+  version: "0.1.1"
+  category: security
+  sourceRepo: https://github.com/Super-Protocol/swarm-marketplace-catalog
+  license: Apache-2.0
+  tags:
+    - identity
+    - oidc
+    - keycloak
+    - sso
+    - confidential-computing
+
+ui:
+  sections:
+    - id: issuer
+      title: Issuer
+      description: >-
+        Where the provider answers and the realm it serves. The issuer an application pins is
+        https://<hostname>/realms/<realm>, so neither can change after the deployment is made.
+      fields:
+        - parameterId: hostname
+          widget: hostname
+        - parameterId: realm
+          widget: text
+        - parameterId: realmDisplayName
+          widget: text
+
+    - id: application
+      title: Application
+      description: >-
+        The client an application signs people in through, and where the provider may send a
+        browser back to after sign-in.
+      fields:
+        - parameterId: clientId
+          widget: text
+        - parameterId: applicationOrigins
+          widget: textarea
+        - parameterId: allowLocalhost
+          widget: switch
+
+    - id: credentials
+      title: Credentials
+      description: >-
+        All generated when left blank and shown afterwards under the deployment's credentials.
+        Blank on a reconfigure keeps the one that is there.
+      fields:
+        - parameterId: clientSecret
+          widget: password
+        - parameterId: officerPassword
+          widget: password
+        - parameterId: operatorPassword
+          widget: password
+        - parameterId: viewerPassword
+          widget: password
+        - parameterId: adminPassword
+          widget: password
+        - parameterId: databasePassword
+          widget: password
+
+parameters:
+  - id: hostname
+    type: string
+    title: Issuer hostname
+    description: >-
+      Where the provider answers. Applications pin the issuer built from it, so a rename signs
+      every one of them out and has to be re-pinned everywhere.
+    required: true
+    immutable: true
+    validation:
+      pattern: "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"
+
+  - id: realm
+    type: string
+    title: Realm
+    description: >-
+      The organization's realm, usually its short name (`clinic`, `lab-a`). Lowercase letters,
+      digits and hyphens; part of the issuer.
+    required: true
+    immutable: true
+    validation:
+      pattern: "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+
+  - id: realmDisplayName
+    type: string
+    title: Name on the sign-in page
+    description: What people see above the sign-in form. The realm name when left blank.
+    required: false
+    default: ""
+
+  - id: clientId
+    type: string
+    title: Client ID
+    description: The OIDC client the application authenticates as; the audience of its access tokens.
+    required: true
+    default: cohort-agent
+    immutable: true
+    validation:
+      pattern: "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+
+  - id: applicationOrigins
+    type: string
+    title: Application origins
+    description: >-
+      Comma-separated origins the application is served on (`https://board.example.org`). Each
+      becomes a redirect URI `<origin>/*`, an allowed web origin and a post-logout redirect.
+      Nothing else is accepted as a redirect.
+    required: true
+
+  - id: allowLocalhost
+    type: boolean
+    title: Accept localhost redirects
+    description: >-
+      Also accept http://localhost:* and http://127.0.0.1:*, for a developer running the
+      application from their own machine against this provider. Leave off in production.
+    default: false
+
+  - id: clientSecret
+    type: string
+    title: Client secret
+    description: The confidential client's secret. The application presents it at the token endpoint.
+    required: true
+    sensitive: true
+    generated: true
+    validation:
+      minLength: 24
+
+  - id: officerPassword
+    type: string
+    title: "Test officer password (user: officer)"
+    description: A test user holding the officer role.
+    sensitive: true
+    generated: true
+    validation:
+      minLength: 12
+
+  - id: operatorPassword
+    type: string
+    title: "Test operator password (user: operator)"
+    description: A test user holding the operator role.
+    sensitive: true
+    generated: true
+    validation:
+      minLength: 12
+
+  - id: viewerPassword
+    type: string
+    title: "Test viewer password (user: viewer)"
+    description: A test user holding the viewer role.
+    sensitive: true
+    generated: true
+    validation:
+      minLength: 12
+
+  - id: adminPassword
+    type: string
+    title: "Keycloak administrator password (user: admin)"
+    description: >-
+      Keycloak's own administrator, in the `master` realm, for the admin console at
+      https://<hostname>/admin. Adds people, resets passwords, connects an upstream identity
+      provider.
+    required: true
+    sensitive: true
+    generated: true
+    validation:
+      minLength: 16
+
+  - id: databasePassword
+    type: string
+    title: Database password
+    description: Keycloak's own PostgreSQL, reachable only inside the deployment.
+    required: true
+    sensitive: true
+    generated: true
+    validation:
+      minLength: 16
+
+resources:
+  # The cluster space quota covers every container's limit at once: Keycloak 500m/2Gi,
+  # PostgreSQL 250m/512Mi and the bootstrap Job 1/512Mi — 1750m and 3Gi — with headroom for the
+  # sidecars the cloud adds.
+  min:
+    cpu: "2500m"
+    memory: "4Gi"
+    storage: "4Gi"
+  recommended:
+    cpu: "3"
+    memory: "5Gi"
+    storage: "8Gi"
+
+components:
+  - name: identity
+    source:
+      type: helm
+      repoUrl: https://super-protocol.github.io/swarm-marketplace-catalog/charts
+      chart: organization-identity
+      version: "0.1.1"
+    # The Keycloak image is the one `conversational-analyst-identity` runs and was measured on
+    # (SUP-925); the bootstrap Job runs the same image for its kcadm.
+    images:
+      - name: docker.io/bitnamilegacy/keycloak
+        digest: sha256:5a480d090639bbb09b25dbdb70819dab3302118fd824c2bad03d12a93f46c82b
+      - name: docker.io/library/postgres
+        digest: sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94
+    deployment:
+      values:
+        base:
+          hostname: "{{ params.hostname }}"
+          realm: "{{ params.realm }}"
+          realmDisplayName: "{{ params.realmDisplayName }}"
+          client:
+            id: "{{ params.clientId }}"
+            secret: "{{ params.clientSecret }}"
+            # The chart splits each entry on commas, so the operator's one answer is a list.
+            origins:
+              - "{{ params.applicationOrigins }}"
+            allowLocalhost: "{{ params.allowLocalhost }}"
+          testUsers:
+            officer: "{{ params.officerPassword }}"
+            operator: "{{ params.operatorPassword }}"
+            viewer: "{{ params.viewerPassword }}"
+          adminPassword: "{{ params.adminPassword }}"
+          postgresql:
+            password: "{{ params.databasePassword }}"
+
+outputs:
+  - id: issuer
+    title: Issuer
+    type: string
+    value: "https://{{ params.hostname }}/realms/{{ params.realm }}"
+
+  - id: discovery
+    title: OpenID configuration
+    type: url
+    value: "https://{{ params.hostname }}/realms/{{ params.realm }}/.well-known/openid-configuration"
+
+  - id: jwks
+    title: Signing keys (JWKS)
+    type: url
+    value: "https://{{ params.hostname }}/realms/{{ params.realm }}/protocol/openid-connect/certs"
+
+  - id: account
+    title: Sign-in check
+    type: url
+    value: "https://{{ params.hostname }}/realms/{{ params.realm }}/account"
+
+  - id: evidence
+    title: Deployment Evidence
+    type: url
+    value: "https://{{ params.hostname }}/.well-known/swarm-evidence"
+
+  - id: client
+    title: Client
+    type: string
+    value: "Client ID {{ params.clientId }}: confidential, Authorization Code with PKCE (S256) required, no implicit flow, no password grant. Roles arrive as the `roles` claim of the ID token, the access token and userinfo; the access token's audience includes {{ params.clientId }}. Accepted redirects: {{ params.applicationOrigins }}, each as <origin>/*."
+
+  - id: clientSecretOut
+    title: Client secret
+    type: secret
+    value: "{{ params.clientSecret }}"
+
+  - id: officerCredential
+    title: "Test officer (user: officer)"
+    type: secret
+    value: "{{ params.officerPassword }}"
+
+  - id: operatorCredential
+    title: "Test operator (user: operator)"
+    type: secret
+    value: "{{ params.operatorPassword }}"
+
+  - id: viewerCredential
+    title: "Test viewer (user: viewer)"
+    type: secret
+    value: "{{ params.viewerPassword }}"
+
+  - id: adminCredential
+    title: "Keycloak administrator (user: admin, realm master)"
+    type: secret
+    value: "{{ params.adminPassword }}"
+
+evidence:
+  # Measured, not derived: five deployments of `0.1.1-rc.1`, which renders exactly what this
+  # version renders (same chart 0.1.1, same two image digests, same values; only the label and a
+  # stand-local repoUrl differ, and neither is rendered), on the Cohort Agent recording clouds on
+  # 2026-12-31 (SUP-1378):
+  #
+  #   Pharma        cohort-rec-a   de01a2f9-28ba-4049-9bf8-29594bd406cc
+  #   Clinic        cohort-rec-b   ad3ba800-0d8e-4d1a-985b-658b1bf9b947
+  #   Laboratory A  cohort-rec-b   c652fcaa-fcda-44fc-9d08-cd172370d26a
+  #   Laboratory B  cohort-rec-b   70a93a35-dcbe-4c85-8072-4862bb7516b1
+  #   Laboratory C  cohort-rec-b   71b010b3-01ed-4df4-9305-5e3964f0f5e2
+  #
+  # Five realms, five hostnames, five sets of origins and generated credentials, two clouds —
+  # one number, 18 resources each, read from the published evidence rather than from the
+  # marketplace's pre-apply render. 0.1.0 measured five different numbers on the same five
+  # organizations, and the one field between them is the annotation excluded below.
+  expectedDigest: "10adda8ed02192a20391ed9acc2058524327159293cf4baf362044e893affb37"
+  #
+  # The hostname and Helm's namespace-dependent checksum are the only fields outside a Secret
+  # that differ between two deployments; the chart carries the same pointers as
+  # `swarm.io/exclude-evidence-fields` annotations. The realm, the client, the origins and every
+  # password reach the pods through Secrets, and the bootstrap Job, whose name follows them, is
+  # not collected.
+  exclude:
+    - match: { kind: Ingress, name: idp-keycloak }
+      fields:
+        - "/spec/rules/0/host"
+    # Helm's hash of the env ConfigMap as rendered, namespace included. The ConfigMap itself is
+    # attested in full; the chart carries the same pointer as an annotation on the StatefulSet.
+    - match: { kind: StatefulSet, name: idp-keycloak }
+      fields:
+        - "/spec/template/metadata/annotations/checksum~1configmap-env-vars"

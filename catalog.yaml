@@ -108,6 +108,11 @@ apps:
   # item 7).
   - path: apps/cohort-agent
     organization: acme-corp
+  # An organization's own OpenID Connect provider, deployed beside the application it signs
+  # people in to (SUP-1378). First-party packaging of Keycloak, published by the platform team
+  # like the rest of the infrastructure family.
+  - path: apps/organization-identity
+    organization: platform-team
   - path: apps/rag-agent
     organization: acme-corp
   - path: apps/confluent-platform

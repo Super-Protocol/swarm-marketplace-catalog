@@ -1,0 +1,19 @@
+# What `apps/organization-identity/app.yaml` renders for one organization. Everything that
+# differs per organization reaches a Secret, the bootstrap Job's name or the Ingress host, so a
+# second organization's render is this one outside those three places.
+hostname: clinic-idp.conf-apps.example.test
+realm: clinic
+realmDisplayName: Clinic
+client:
+  id: cohort-agent
+  secret: client-secret-for-golden-only
+  origins:
+    - "https://clinic-board.conf-apps.example.test, https://clinic.conf-apps.example.test"
+  allowLocalhost: false
+testUsers:
+  officer: officer-password-golden
+  operator: operator-password-golden
+  viewer: viewer-password-golden
+adminPassword: admin-password-golden-only
+postgresql:
+  password: database-password-golden

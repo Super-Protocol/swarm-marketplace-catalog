@@ -1,0 +1,311 @@
+{{- /*
+Realm bootstrap: the organization's realm, its roles, the application's client and one test
+user per role.
+
+A Job against the running Keycloak rather than a realm import, for two reasons. An import runs
+only when the realm does not exist, so a reconfigure that adds a redirect origin would change
+nothing; this script converges an existing realm instead. And an import file carries the client
+secret and the users' passwords, so it would have to be a Secret — leaving the realm's shape,
+which is what a reviewer wants to read, out of the evidence.
+
+So the script is a ConfigMap, identical in every deployment of this chart version and attested
+in full, and everything that differs per deployment reaches it as environment from a Secret.
+*/ -}}
+{{- if .Values.bootstrap.enabled }}
+{{- $host := required "hostname must be set" .Values.hostname }}
+{{- $realm := required "realm must be set" .Values.realm }}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$" $realm) }}
+{{- fail (printf "realm %q — lowercase letters, digits and hyphens; it is a path segment of the issuer" $realm) }}
+{{- end }}
+{{- if eq $realm "master" }}
+{{- fail "realm must not be `master`, which is Keycloak's own administration realm" }}
+{{- end }}
+{{- $clientId := required "client.id must be set" .Values.client.id }}
+{{- $origins := list }}
+{{- range .Values.client.origins }}
+{{- range splitList "," (toString .) }}
+{{- $o := trim . | trimSuffix "/" }}
+{{- if $o }}
+{{- if not (regexMatch "^https?://[A-Za-z0-9.-]+(:[0-9]+)?$" $o) }}
+{{- fail (printf "client.origins: %q is not an origin (scheme://host[:port], no path)" $o) }}
+{{- end }}
+{{- $origins = append $origins $o }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if eq (toString .Values.client.allowLocalhost) "true" }}
+{{- $origins = concat $origins (list "http://localhost:*" "http://127.0.0.1:*") }}
+{{- end }}
+{{- $roleLines := list }}
+{{- range .Values.roles }}
+{{- if contains "|" (toString .description) }}
+{{- fail (printf "role %q: the description contains a vertical bar, which separates the fields on the wire" .name) }}
+{{- end }}
+{{- $roleLines = append $roleLines (printf "%s|%s" .name .description) }}
+{{- end }}
+{{- $userLines := list }}
+{{- range $role, $password := .Values.testUsers }}
+{{- if $password }}
+{{- $userLines = append $userLines (printf "%s|%s" $role $password) }}
+{{- end }}
+{{- end }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: idp-bootstrap-env
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+type: Opaque
+stringData:
+  KC_ADMIN_PASSWORD: {{ required "adminPassword must be set" .Values.adminPassword | quote }}
+  REALM: {{ $realm | quote }}
+  REALM_DISPLAY_NAME: {{ default $realm .Values.realmDisplayName | quote }}
+  ISSUER_HOST: {{ $host | quote }}
+  CLIENT_ID: {{ $clientId | quote }}
+  CLIENT_SECRET: {{ required "client.secret must be set" .Values.client.secret | quote }}
+  # One origin per line.
+  CLIENT_ORIGINS: {{ join "\n" $origins | quote }}
+  # One `name|description` per line.
+  ROLES: {{ join "\n" $roleLines | quote }}
+  # One `role|password` per line; the username is the role.
+  TEST_USERS: {{ join "\n" $userLines | quote }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: idp-bootstrap
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+data:
+  bootstrap.sh: |
+    #!/bin/bash
+    # Converges the realm to what the environment describes. Every step is create-or-update,
+    # so a re-run after a reconfigure applies the new redirect origins, display name and
+    # client secret, and leaves anything an administrator added by hand alone.
+    set -u
+    KCADM=/opt/bitnami/keycloak/bin/kcadm.sh
+    CFG="--config /tmp/kcadm.config"
+    SRV=http://idp-keycloak
+
+    for v in KC_ADMIN_PASSWORD REALM CLIENT_ID CLIENT_SECRET ISSUER_HOST; do
+      if [ -z "${!v}" ]; then echo "$v is empty — the bootstrap Secret is incomplete"; exit 1; fi
+    done
+
+    echo "== waiting for keycloak =="
+    for _ in $(seq 1 180); do
+      curl -sf "$SRV/realms/master" >/dev/null && break
+      sleep 5
+    done
+    # Every kcadm call is a JVM start, and a master-realm admin session outlives only so many
+    # of them; signing in again before each phase keeps a slow run from ending in a 401.
+    login() {
+      $KCADM config credentials $CFG --server "$SRV" --realm master \
+        --user admin --password "$KC_ADMIN_PASSWORD" || exit 1
+    }
+    login
+
+    # JSON string escaping for the few free-text values (display name, role descriptions).
+    js() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
+
+    echo "== realm $REALM =="
+    REALM_JSON=$(cat <<JSON
+    {
+      "realm": "$REALM",
+      "enabled": true,
+      "displayName": "$(js "$REALM_DISPLAY_NAME")",
+      "sslRequired": "external",
+      "registrationAllowed": false,
+      "resetPasswordAllowed": false,
+      "rememberMe": false,
+      "loginWithEmailAllowed": true,
+      "duplicateEmailsAllowed": false,
+      "bruteForceProtected": true,
+      "permanentLockout": false,
+      "failureFactor": 10,
+      "accessTokenLifespan": 300,
+      "ssoSessionIdleTimeout": 1800,
+      "ssoSessionMaxLifespan": 36000,
+      "passwordPolicy": "length(12) and notUsername",
+      "revokeRefreshToken": true,
+      "refreshTokenMaxReuse": 0
+    }
+    JSON
+    )
+    if $KCADM get $CFG "realms/$REALM" --fields realm >/dev/null 2>&1; then
+      echo "$REALM_JSON" | $KCADM update $CFG "realms/$REALM" -f - || exit 1
+      echo "   updated"
+    else
+      echo "$REALM_JSON" | $KCADM create $CFG realms -f - || exit 1
+      echo "   created"
+    fi
+
+    echo "== roles =="
+    login
+    while IFS='|' read -r NAME DESC; do
+      [ -n "$NAME" ] || continue
+      if $KCADM get $CFG "roles/$NAME" -r "$REALM" --fields name >/dev/null 2>&1; then
+        $KCADM update $CFG "roles/$NAME" -r "$REALM" -s "description=$DESC" || exit 1
+        echo "   $NAME: updated"
+      else
+        $KCADM create $CFG roles -r "$REALM" -s "name=$NAME" -s "description=$DESC" || exit 1
+        echo "   $NAME: created"
+      fi
+    done <<< "$ROLES"
+
+    echo "== client $CLIENT_ID =="
+    login
+    REDIRECTS=""; ORIGINS=""; LOGOUT=""
+    while read -r O; do
+      [ -n "$O" ] || continue
+      REDIRECTS="$REDIRECTS${REDIRECTS:+,}\"$O/*\""
+      ORIGINS="$ORIGINS${ORIGINS:+,}\"$O\""
+      LOGOUT="$LOGOUT${LOGOUT:+##}$O/*"
+    done <<< "$CLIENT_ORIGINS"
+    CLIENT_JSON=$(cat <<JSON
+    {
+      "clientId": "$CLIENT_ID",
+      "name": "$CLIENT_ID",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "$CLIENT_SECRET",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "frontchannelLogout": true,
+      "fullScopeAllowed": true,
+      "redirectUris": [$REDIRECTS],
+      "webOrigins": [$ORIGINS],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "$LOGOUT",
+        "oauth2.device.authorization.grant.enabled": "false",
+        "use.refresh.tokens": "true"
+      }
+    }
+    JSON
+    )
+    CID=$($KCADM get $CFG clients -r "$REALM" -q "clientId=$CLIENT_ID" --fields id --format csv --noquotes | head -1)
+    if [ -n "$CID" ]; then
+      echo "$CLIENT_JSON" | $KCADM update $CFG "clients/$CID" -r "$REALM" -f - || exit 1
+      echo "   updated"
+    else
+      echo "$CLIENT_JSON" | $KCADM create $CFG clients -r "$REALM" -f - || exit 1
+      CID=$($KCADM get $CFG clients -r "$REALM" -q "clientId=$CLIENT_ID" --fields id --format csv --noquotes | head -1)
+      echo "   created"
+    fi
+    if [ -z "$CID" ]; then echo "   could not resolve the client id"; exit 1; fi
+
+    # The realm roles as a flat `roles` claim in every token and in userinfo, and the client
+    # itself in the access token's audience — what a resource server checks `aud` against.
+    mapper() {
+      local NAME=$1 JSON=$2
+      local MID
+      MID=$($KCADM get $CFG "clients/$CID/protocol-mappers/models" -r "$REALM" --fields id,name --format csv --noquotes \
+        | awk -F, -v n="$NAME" '$2 == n { print $1; exit }')
+      if [ -n "$MID" ]; then
+        # An update must name the mapper it replaces in its body, or Keycloak answers 500.
+        echo "$JSON" | sed "0,/{/s//{ \"id\": \"$MID\",/" | $KCADM update $CFG "clients/$CID/protocol-mappers/models/$MID" -r "$REALM" -f - || exit 1
+        echo "   mapper $NAME: updated"
+      else
+        echo "$JSON" | $KCADM create $CFG "clients/$CID/protocol-mappers/models" -r "$REALM" -f - || exit 1
+        echo "   mapper $NAME: created"
+      fi
+    }
+    mapper roles "$(cat <<JSON
+    {
+      "name": "roles",
+      "protocol": "openid-connect",
+      "protocolMapper": "oidc-usermodel-realm-role-mapper",
+      "config": {
+        "claim.name": "roles",
+        "multivalued": "true",
+        "jsonType.label": "String",
+        "id.token.claim": "true",
+        "access.token.claim": "true",
+        "userinfo.token.claim": "true",
+        "introspection.token.claim": "true"
+      }
+    }
+    JSON
+    )"
+    mapper audience "$(cat <<JSON
+    {
+      "name": "audience",
+      "protocol": "openid-connect",
+      "protocolMapper": "oidc-audience-mapper",
+      "config": {
+        "included.client.audience": "$CLIENT_ID",
+        "id.token.claim": "false",
+        "access.token.claim": "true",
+        "introspection.token.claim": "true"
+      }
+    }
+    JSON
+    )"
+
+    echo "== test users =="
+    login
+    while IFS='|' read -r ROLE PASSWORD; do
+      [ -n "$ROLE" ] || continue
+      USERNAME="$ROLE"
+      EMAIL="$ROLE@$REALM.invalid"
+      UID_=$($KCADM get $CFG users -r "$REALM" -q "username=$USERNAME" -q exact=true --fields id --format csv --noquotes | head -1)
+      if [ -z "$UID_" ]; then
+        $KCADM create $CFG users -r "$REALM" -s "username=$USERNAME" -s "email=$EMAIL" \
+          -s emailVerified=true -s enabled=true \
+          -s "firstName=Test" -s "lastName=$ROLE" || exit 1
+        echo "   $USERNAME: created"
+      else
+        echo "   $USERNAME: exists"
+      fi
+      $KCADM set-password $CFG -r "$REALM" --username "$USERNAME" --new-password "$PASSWORD" || exit 1
+      $KCADM add-roles $CFG -r "$REALM" --uusername "$USERNAME" --rolename "$ROLE" || exit 1
+      echo "   $USERNAME: password set, role $ROLE granted"
+    done <<< "$TEST_USERS"
+
+    echo "== issuer =="
+    ISSUER=$(curl -sf "$SRV/realms/$REALM/.well-known/openid-configuration" -H "X-Forwarded-Proto: https" -H "X-Forwarded-Host: $ISSUER_HOST" \
+      | sed -n 's/.*"issuer":"\([^"]*\)".*/\1/p')
+    echo "   $ISSUER"
+    if [ "$ISSUER" != "https://$ISSUER_HOST/realms/$REALM" ]; then
+      echo "   the issuer is not https://$ISSUER_HOST/realms/$REALM — check KC_HOSTNAME"; exit 1
+    fi
+    echo "== done =="
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  # A Job's pod template is immutable, so the name follows what the run converges to — the
+  # chart version stands for the script — and a reconfigure prunes the superseded Job. Only
+  # non-secret inputs are hashed: the name travels in the bundle in clear.
+  name: idp-bootstrap-{{ printf "%s|%s|%s|%s|%s|%s|%v" .Chart.Version $host $realm $clientId (join "," $origins) (join "," $roleLines) (keys .Values.testUsers | sortAlpha) | sha256sum | trunc 8 }}
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  backoffLimit: 6
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: bootstrap
+          image: "{{ .Values.keycloak.image.registry }}/{{ .Values.keycloak.image.repository }}:{{ .Values.keycloak.image.tag }}"
+          command: ["bash", "/scripts/bootstrap.sh"]
+          envFrom:
+            - secretRef:
+                name: idp-bootstrap-env
+          resources:
+            {{- toYaml .Values.bootstrap.resources | nindent 12 }}
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+      volumes:
+        - name: scripts
+          configMap:
+            name: idp-bootstrap
+{{- end }}

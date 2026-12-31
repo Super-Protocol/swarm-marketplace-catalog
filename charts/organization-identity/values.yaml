@@ -1,0 +1,177 @@
+# Where the identity provider answers. The issuer is `https://<hostname>/realms/<realm>` and an
+# application pins it exactly, so this is chosen once per deployment. It reaches the pod
+# through a Secret (templates/keycloak-env.yaml) and the Ingress, whose host field the
+# evidence excludes, so two deployments that differ only here attest to the same digest.
+hostname: ""
+
+# The realm: one per organization, named after it (`clinic`, `pharma`, `lab-a`). Lowercase
+# letters, digits and hyphens — it is a path segment of the issuer.
+realm: ""
+# What the sign-in page says above the form. Defaults to the realm name.
+realmDisplayName: ""
+
+# The one OIDC client the application signs people in through: confidential, Authorization
+# Code with PKCE (S256) required, no implicit flow, no password grant.
+client:
+  id: cohort-agent
+  secret: ""
+  # Where the provider may send a browser back to, as origins (`https://board.example.org`).
+  # Each becomes a redirect URI `<origin>/*`, a web origin and a post-logout redirect.
+  origins: []
+  # Also admit `http://localhost:*` and `http://127.0.0.1:*`, for a developer running the
+  # application against this provider from their own machine. Off unless a deployment asks.
+  allowLocalhost: false
+
+# The roles an application maps a person to, created as realm roles and carried in the
+# `roles` claim of the ID token, the access token and userinfo.
+roles:
+  - name: officer
+    description: May change the boundary and the approvals
+  - name: operator
+    description: May run sessions and manage data sources
+  - name: viewer
+    description: May read
+
+# One test user per role, `<role>` / `<password>`, with email `<role>@<realm>.invalid` — a
+# reserved name that can never receive mail. An entry with an empty password is skipped, so a
+# deployment that wants no test users leaves them blank.
+testUsers:
+  officer: ""
+  operator: ""
+  viewer: ""
+
+# Keycloak's own master-realm administrator (`admin`) and the database password.
+adminPassword: ""
+
+postgresql:
+  password: ""
+  image:
+    repository: docker.io/library/postgres
+    tag: 17.6-alpine
+  storage: 2Gi
+  # requests == limits: a cluster space's LimitRange sets maxLimitRequestRatio: 1.
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+      nvidia.com/gpu: "0"
+    limits:
+      cpu: 250m
+      memory: 512Mi
+      nvidia.com/gpu: "0"
+
+bootstrap:
+  enabled: true
+  # A whole CPU for a short Job: every kcadm call starts a JVM, and at 100m a run of thirty of
+  # them took over twenty minutes and outlived its admin session.
+  resources:
+    requests:
+      cpu: "1"
+      memory: 512Mi
+      nvidia.com/gpu: "0"
+    limits:
+      cpu: "1"
+      memory: 512Mi
+      nvidia.com/gpu: "0"
+
+ingress:
+  enabled: true
+  # Without a class the Ingress is created, its hostname registered and its DNS written, and
+  # nothing serves it.
+  className: nginx
+  annotations: {}
+
+# The JVM heap Keycloak runs with, delivered as `JAVA_OPTS_KC_HEAP` from a ConfigMap of this
+# chart's own. Measured on `conversational-analyst-identity` 0.8.0 (SUP-925): an absolute cap,
+# because a percentage of the container limit is a heap that grows into the limit, and is not
+# even a percentage of the container on a kernel whose cgroup memory controller the JVM cannot
+# see.
+keycloakHeap: "-Xms256m -Xmx768m"
+
+keycloak:
+  fullnameOverride: idp-keycloak
+  global:
+    security:
+      allowInsecureImages: true
+  image:
+    registry: docker.io
+    repository: bitnamilegacy/keycloak
+    tag: 26.1.2-debian-12-r0
+  # The admin and database passwords come from Secrets this chart renders itself
+  # (templates/secrets.yaml). With the vendored chart's own Secrets, its StatefulSet carries a
+  # `checksum/secrets` annotation hashed over the password — a different pod spec, and a
+  # different digest, in every deployment.
+  auth:
+    adminUser: admin
+    existingSecret: idp-keycloak-admin
+    passwordSecretKey: admin-password
+  # `kc.sh start`, not `start-dev`: this is the identity provider an operator product signs
+  # people in through, so it runs with production defaults (theme and realm caches on, no dev
+  # H2). TLS is terminated at the cluster's ingress, so Keycloak serves plain HTTP and trusts
+  # the forwarded headers.
+  production: true
+  proxyHeaders: xforwarded
+  httpRelativePath: "/"
+  resourcesPreset: none
+  # 2Gi against the 768 MiB heap cap above: the analyst's measured ceiling for this image is the
+  # cap plus 435-609 MiB outside the heap.
+  resources:
+    requests:
+      cpu: 500m
+      memory: 2Gi
+      nvidia.com/gpu: "0"
+    limits:
+      cpu: 500m
+      memory: 2Gi
+      nvidia.com/gpu: "0"
+  rbac:
+    create: false
+  serviceAccount:
+    create: true
+  networkPolicy:
+    enabled: false
+  postgresql:
+    enabled: false
+  externalDatabase:
+    host: idp-postgresql
+    port: 5432
+    user: keycloak
+    database: keycloak
+    existingSecret: idp-postgresql
+    existingSecretPasswordKey: POSTGRES_PASSWORD
+  # One replica, so a local cache. The distributed one writes a jgroups DNS query naming the
+  # namespace into the env ConfigMap, which then differs in every deployment.
+  cache:
+    enabled: false
+  ingress:
+    enabled: false
+  # The vendored defaults restart Keycloak after three seconds of a busy pod; these are a minute
+  # (readiness) and two (liveness), as on the analyst (SUP-917).
+  readinessProbe:
+    enabled: true
+    initialDelaySeconds: 30
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 6
+    successThreshold: 1
+  livenessProbe:
+    enabled: true
+    initialDelaySeconds: 300
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 12
+    successThreshold: 1
+  # The vendored StatefulSet carries `checksum/configmap-env-vars`, which Helm computes over the
+  # rendered ConfigMap INCLUDING its `metadata.namespace` — so it differs in every deployment
+  # while the ConfigMap itself, which is attested, does not. Measured on SUP-1378: five
+  # deployments of 0.1.0, five digests, and this the only field between them.
+  statefulsetAnnotations:
+    swarm.io/exclude-evidence-fields: "/spec/template/metadata/annotations/checksum~1configmap-env-vars"
+  extraEnvVarsSecret: idp-keycloak-env
+  extraEnvVarsCM: idp-keycloak-java-opts
+  # CVE-2026-114938: a pre-auth RCE against Keycloak through the HotSpot Base64 intrinsic, with
+  # no fixed JDK. `_JAVA_OPTIONS` because the vendored chart already writes `JAVA_OPTS_APPEND`.
+  # A definition that sets this list replaces it, and must repeat this entry.
+  extraEnvVars:
+    - name: _JAVA_OPTIONS
+      value: -XX:-UseBASE64Intrinsics
