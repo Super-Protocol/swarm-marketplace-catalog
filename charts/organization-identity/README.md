@@ -22,9 +22,10 @@ Job that converges one realm. Listing: `apps/organization-identity`.
 | First officer | `firstOfficer.{username,email,password}` (all or none): created once with the `officer` role, `UPDATE_PASSWORD` and `CONFIGURE_TOTP` required, the password temporary; a later run only re-grants the role |
 | Test users | `officer`, `operator`, `viewer`, each holding the role of its name, email `<role>@<realm>.invalid`, when `testUsersEnabled` (default on) |
 
-The `roles` claim also carries Keycloak's own defaults (`default-roles-<realm>`,
-`offline_access`, `uma_authorization`). A resource server maps the three names it knows and
-ignores the rest.
+The `roles` claim and `realm_access.roles` hold only the three names: the client is not
+full-scope and maps exactly the chart's roles, so Keycloak's own defaults (`default-roles-<realm>`,
+`offline_access`, `uma_authorization`) and every client role stay out of the tokens. A resource
+server still maps the three names it knows and ignores anything else.
 
 Realm policy: self-registration and password reset off, brute-force protection on (10 failures),
 password policy `length(12) and notUsername`, access tokens 5 minutes, SSO idle 30 minutes and
