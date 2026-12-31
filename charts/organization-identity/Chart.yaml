@@ -17,7 +17,13 @@ type: application
 # evidence: Helm hashes the rendered ConfigMap with its namespace in it, so five deployments of
 # 0.1.0 on the recording clouds published five digests that differed in that one field and
 # nowhere else. 0.1.0 was only ever on the recording stand's own chart repository.
-version: 0.1.1
+#
+# 0.1.2 is the CTO review of 0.1.1 (SUP-1397): a second factor on `officer` through a
+# role-conditional copy of the browser flow (`officerSecondFactor`), no e-mail or profile claims
+# in the access token (the e-mail goes to the ID token and userinfo only), a bootstrap Job that
+# re-runs when only a secret-bearing input changes (`checksum/bootstrap-env`), and the client
+# secret JSON-escaped like the display name.
+version: 0.1.2
 appVersion: "26.1.2"
 dependencies:
   - name: keycloak

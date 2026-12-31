@@ -32,6 +32,15 @@ roles:
   - name: viewer
     description: May read
 
+# A second factor on the `officer` role (ADR-010 §1.2, "Phished officer password"): the realm's
+# browser flow becomes a copy of Keycloak's `browser` flow whose conditional OTP step is gated
+# on the role rather than on the user having configured OTP, so an officer is asked for a code
+# on every sign-in and enrolls an authenticator on the first one. Operators and viewers sign in
+# with a password alone. Off rebinds Keycloak's own `browser` flow, for a development
+# deployment that wants scripted officer sign-ins. The value is in an attested ConfigMap, so a
+# deployment with it off publishes a different digest from the one the listing declares.
+officerSecondFactor: true
+
 # One test user per role, `<role>` / `<password>`, with email `<role>@<realm>.invalid` — a
 # reserved name that can never receive mail. An entry with an empty password is skipped, so a
 # deployment that wants no test users leaves them blank.

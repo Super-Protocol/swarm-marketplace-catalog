@@ -10,13 +10,15 @@ metadata:
     people in to, on the same confidential cloud and with Deployment Evidence of its own.
     Keycloak with its own database, one realm named after the organization, one confidential
     client that admits only the Authorization Code flow with PKCE, and three roles — officer,
-    operator and viewer — carried in a `roles` claim of every token. A test user is created for
+    operator and viewer — carried in a `roles` claim of every token. An officer signs in with a
+    one-time code as well as a password, and enrolls an authenticator app on the first sign-in.
+    The e-mail address goes into the ID token and userinfo, never the access token. A test user is created for
     each role and its password is delivered as a secret output; nothing in this form asks for a
     password, every one of them is generated. An application pins the issuer this deployment
     prints, reads its signing keys from the JWKS endpoint beside it, and can check the
     provider's own evidence before trusting either. Any other OpenID Connect provider works in
     its place; this one is for organizations that have none.
-  version: "0.1.1"
+  version: "0.1.2"
   category: security
   sourceRepo: https://github.com/Super-Protocol/swarm-marketplace-catalog
   license: Apache-2.0
@@ -53,6 +55,8 @@ ui:
         - parameterId: applicationOrigins
           widget: textarea
         - parameterId: allowLocalhost
+          widget: switch
+        - parameterId: officerSecondFactor
           widget: switch
 
     - id: credentials
@@ -130,6 +134,15 @@ parameters:
       Also accept http://localhost:* and http://127.0.0.1:*, for a developer running the
       application from their own machine against this provider. Leave off in production.
     default: false
+
+  - id: officerSecondFactor
+    type: boolean
+    title: One-time code for officers
+    description: >-
+      Officers sign in with a password and a one-time code from an authenticator app, enrolled
+      at their first sign-in. Turn off only on a development deployment that scripts officer
+      sign-ins; the deployment then attests to a different digest from the one declared here.
+    default: true
 
   - id: clientSecret
     type: string
@@ -210,7 +223,7 @@ components:
       type: helm
       repoUrl: https://super-protocol.github.io/swarm-marketplace-catalog/charts
       chart: organization-identity
-      version: "0.1.1"
+      version: "0.1.2"
     # The Keycloak image is the one `conversational-analyst-identity` runs and was measured on
     # (SUP-925); the bootstrap Job runs the same image for its kcadm.
     images:
@@ -231,6 +244,7 @@ components:
             origins:
               - "{{ params.applicationOrigins }}"
             allowLocalhost: "{{ params.allowLocalhost }}"
+          officerSecondFactor: "{{ params.officerSecondFactor }}"
           testUsers:
             officer: "{{ params.officerPassword }}"
             operator: "{{ params.operatorPassword }}"
@@ -268,7 +282,7 @@ outputs:
   - id: client
     title: Client
     type: string
-    value: "Client ID {{ params.clientId }}: confidential, Authorization Code with PKCE (S256) required, no implicit flow, no password grant. Roles arrive as the `roles` claim of the ID token, the access token and userinfo; the access token's audience includes {{ params.clientId }}. Accepted redirects: {{ params.applicationOrigins }}, each as <origin>/*."
+    value: "Client ID {{ params.clientId }}: confidential, Authorization Code with PKCE (S256) required, no implicit flow, no password grant. Roles arrive as the `roles` claim of the ID token, the access token and userinfo; the access token's audience includes {{ params.clientId }} and it carries no e-mail or profile claims (the e-mail is in the ID token and userinfo). Accepted redirects: {{ params.applicationOrigins }}, each as <origin>/*."
 
   - id: clientSecretOut
     title: Client secret
@@ -276,7 +290,7 @@ outputs:
     value: "{{ params.clientSecret }}"
 
   - id: officerCredential
-    title: "Test officer (user: officer)"
+    title: "Test officer (user: officer; enrolls a one-time-code app at first sign-in)"
     type: secret
     value: "{{ params.officerPassword }}"
 
@@ -296,28 +310,30 @@ outputs:
     value: "{{ params.adminPassword }}"
 
 evidence:
-  # Measured, not derived: five deployments of `0.1.1-rc.1`, which renders exactly what this
-  # version renders (same chart 0.1.1, same two image digests, same values; only the label and a
+  # Measured, not derived: five deployments of `0.1.2-rc.1`, which renders exactly what this
+  # version renders (same chart 0.1.2, same two image digests, same values; only the label and a
   # stand-local repoUrl differ, and neither is rendered), on the Cohort Agent recording clouds on
-  # 2026-12-31 (SUP-1378):
+  # 2026-12-31 (SUP-1397):
   #
-  #   Pharma        cohort-rec-a   de01a2f9-28ba-4049-9bf8-29594bd406cc
-  #   Clinic        cohort-rec-b   ad3ba800-0d8e-4d1a-985b-658b1bf9b947
-  #   Laboratory A  cohort-rec-b   c652fcaa-fcda-44fc-9d08-cd172370d26a
-  #   Laboratory B  cohort-rec-b   70a93a35-dcbe-4c85-8072-4862bb7516b1
-  #   Laboratory C  cohort-rec-b   71b010b3-01ed-4df4-9305-5e3964f0f5e2
+  #   Pharma        cohort-rec-a   1c0057ce-73e8-4762-ae4b-c3de1271ecc8
+  #   Clinic        cohort-rec-b   64af039a-0cf8-4db7-9b32-18950e74d95e
+  #   Laboratory A  cohort-rec-b   74349425-f2b3-449a-bee6-d6b7316506b0
+  #   Laboratory B  cohort-rec-b   5e437404-77cc-4d46-a62c-19b86ab2fa78
+  #   Laboratory C  cohort-rec-b   e9ddd492-e852-48be-8fbe-7d252153cf00
   #
   # Five realms, five hostnames, five sets of origins and generated credentials, two clouds —
-  # one number, 18 resources each, read from the published evidence rather than from the
-  # marketplace's pre-apply render. 0.1.0 measured five different numbers on the same five
-  # organizations, and the one field between them is the annotation excluded below.
-  expectedDigest: "10adda8ed02192a20391ed9acc2058524327159293cf4baf362044e893affb37"
+  # one number, 19 resources each (0.1.1's 18 and the `idp-bootstrap-policy` ConfigMap), read
+  # from the signed evidence each hostname publishes at /.well-known/swarm-evidence and from the
+  # marketplace's evidence view, and unchanged after Laboratory B and C were reconfigured. It
+  # holds for `officerSecondFactor` on, which the policy ConfigMap attests; a deployment with it
+  # off publishes a different number.
+  expectedDigest: "381ef92824b7e4522dac98f9f209d5c5ea92799d2fa7a04f5dafc634315eeac7"
   #
   # The hostname and Helm's namespace-dependent checksum are the only fields outside a Secret
   # that differ between two deployments; the chart carries the same pointers as
   # `swarm.io/exclude-evidence-fields` annotations. The realm, the client, the origins and every
-  # password reach the pods through Secrets, and the bootstrap Job, whose name follows them, is
-  # not collected.
+  # password reach the pods through Secrets, and the bootstrap Job, whose name and checksum
+  # annotation follow them, is not collected.
   exclude:
     - match: { kind: Ingress, name: idp-keycloak }
       fields:
