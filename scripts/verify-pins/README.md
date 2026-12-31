@@ -74,11 +74,17 @@ direction or not at all.
    so a withheld or swapped bundle is a verification failure rather than a pass. The API
    fallback is there for an image whose release workflow pushes no bundle to the registry.
 
-3. **One bundle, one source revision.** Every first-party pin a listing bundles has to
-   agree about the commit, per source repository. A half-rebased re-pin — the API moved,
-   the console left on the revision before it — renders, lints, passes every golden and
-   deploys two halves of one contract built from two different commits. That is the
-   realistic mistake, and nothing else here can see it.
+3. **One bundle, one source revision.** Every first-party pin a listing bundles has to be
+   consistent with one commit, per source repository: the pins' attested commit sets have
+   to intersect. A half-rebased re-pin — the API moved, the console left on the revision
+   before it — renders, lints, passes every golden and deploys two halves of one contract
+   built from two different commits. That is the realistic mistake, and nothing else here
+   can see it.
+
+   An intersection rather than one commit each, because a pin can honestly carry several
+   (rule 6). What this asks is whether a revision exists that the whole bundle could have
+   been built from; the summary prints that revision in the heading and each pin's own
+   commits in its row.
 
 4. **The certificate and the predicate agree.** The commit and signer workflow are read
    from the signing certificate (`sourceRepositoryDigest`, `buildConfigURI`), which GitHub
@@ -99,9 +105,23 @@ direction or not at all.
    commit — and rather than falling back to the predicate's copy, which is the field the
    attested workflow writes.
 
-6. **One digest, one revision.** A digest carrying attestations from two different commits
-   fails: whichever rebuild or re-push produced it, "the revision this digest came from"
-   then has no single answer, and the claim a reviewer would read cannot be made.
+6. **A digest may carry several attestations, and all of them are read.** One digest
+   attested at two commits of the same repository is a reproducible build, not a
+   contradiction: the bytes came out the same from a byte-identical context at a later
+   commit and were attested again under it. `cohort-agent`'s `.dockerignore` excludes
+   `listing/` and `docs/` and its Images workflow runs on every push to `main`, so the
+   commit that re-pins its listing rebuilds and re-attests whichever images reproduce —
+   `gate` and `node` of 0.1.8 did (SUP-1396).
+
+   Every attestation is still held to the declared subject under the declared name, to a
+   certificate naming a commit, and to a predicate agreeing with it; they come from one
+   source repository because that is what the lookup derived from the image path. So the
+   claim is as strong per attestation and reads "built at any of these revisions". Rule 3
+   is where it has to resolve to one.
+
+   This is not the re-pushed release SUP-316 is about. That one re-points a *tag* at
+   freshly built bytes — a different digest, which reaches this gate as a digest nothing
+   attests and fails there.
 
 Third-party images — `ollama/ollama`, `berriai/litellm`, Bitnami, Confluent — are
 reported, not attested: nothing in Super-Protocol signs them. They appear in the job
@@ -113,6 +133,29 @@ and each listing's `components[].images[]`, which is the allow-list the cloud en
 deploy time (marketplace specification §2.7). `charts/tests/declared_images.py` already
 holds the two to the same digest; reading both here means the verdict does not depend on
 that check having run.
+
+## What a failure line says
+
+```
+listing cohort-agent 0.1.6 — apps/cohort-agent/app.yaml: components[cohort-agent].images[0]:
+attestation verification failed: … no attestations found in the OCI registry …;
+no pin of this listing traces to a commit in Super-Protocol/cohort-agent
+```
+
+The listing or chart **and the version it declares**, then the file and key path, then the
+digest and what went wrong with it, then **what the rest of that bundle traced to**. The
+last two are the ones a reader could not get from the line before and had to open the
+files for.
+
+The version, because the catalog holds one version of each listing at a time, so the first
+question a red `main` opens is which version is pinned here and whether it is the one
+upstream measured. The train, because it separates the two shapes this gate catches: a pin
+failing beside siblings all attested to one commit is a re-pin that stopped half way, and
+that commit is where it stopped; a pin failing with no attested sibling at all is a whole
+version nothing vouches for. `cohort-agent` 0.1.6 was the second — digests built at
+`9494f8d`, a commit before SUP-1305 made that repository attest its pushes — and `main` was
+red over it from 2026-12-28 to 2026-12-31 while the log said only that the registry had no
+attestation for four digests (SUP-1396).
 
 ## Running it
 
@@ -147,8 +190,10 @@ never run.
 | `string-form-untagged` | the same thing said as a bare string, where no template composes the reference and the deployment pulls `:latest` |
 | `listing-pin-undeclared` | two listings on one chart, one of them not declaring the repository: pinned somewhere else is not pinned |
 | `chart-no-listing` | the same chart with no listing above it, where "the listing declares it" is not a reading available |
-| `no-attestation` | a digest nothing attests — a local build, or a registry the release workflow never pushed to |
+| `no-attestation` | a digest nothing attests — a local build, or a registry the release workflow never pushed to — beside a train that does attest, so the failure line names the commit the re-pin stopped at |
+| `version-unattested` | every first-party digest of one listing unattested at once, with nothing in it to trace: a version pinned to images built before the repository attested anything, which is not a stale pin and reads identically until the line says so (SUP-1396) |
 | `split-train` | the half-rebased listing: two real digests, two valid attestations, two commits |
+| `reproduced-rebuild` | one digest attested at two commits of one repository, the other at one of them: the same bytes built again from a byte-identical context, which the train resolves rather than refuses (SUP-1396) |
 | `forged-predicate` | the SLSA predicate's commit against the signing certificate's |
 | `no-source-commit` | a certificate naming no source revision, with the predicate's right there to be read instead |
 | `subject-mismatch` | an attestation that verifies, for an image other than the one pinned, with a decoy subject ahead of ours |

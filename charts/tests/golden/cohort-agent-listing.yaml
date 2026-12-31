@@ -125,7 +125,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: gate
-          image: ghcr.io/super-protocol/cohort-agent/gate@sha256:74afb0f2318fd061993f21acb331c0ec60788d2ac01612db4949793459735e1f
+          image: ghcr.io/super-protocol/cohort-agent/gate@sha256:1f943648ce79b491b7234015558ce1dcb512bbfd49fbb6ea924f7accc7bde0a3
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
@@ -173,7 +173,7 @@ spec:
               cpu: 250m
               memory: 512Mi
         - name: node
-          image: ghcr.io/super-protocol/cohort-agent/node@sha256:a53c805d8215a5ceb5927d5bcbfe6bfedc0f2427508c28684565557f502555ad
+          image: ghcr.io/super-protocol/cohort-agent/node@sha256:79340bc8f5847edcb9e00b75239823339e07ce53be5cc2b8ca66ae85c99664f2
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
@@ -243,7 +243,7 @@ spec:
               cpu: 500m
               memory: 1Gi
         - name: records-mcp
-          image: ghcr.io/super-protocol/cohort-agent/records-mcp@sha256:203bc6ac437e5a1dee5d8dd1817621b0b49abe5afc152ca4ae1dbdb40ad04118
+          image: ghcr.io/super-protocol/cohort-agent/records-mcp@sha256:e4a986dfb23754dea679099bcdffb38bc620a5d217275b64e92cceeb2ff4eafc
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
@@ -286,7 +286,7 @@ spec:
               cpu: 100m
               memory: 256Mi
         - name: dashboard
-          image: ghcr.io/super-protocol/cohort-agent/dashboard@sha256:a2eb7bb27cfa1518cb30258600570d649901da09f40586a727c24e8982cb3862
+          image: ghcr.io/super-protocol/cohort-agent/dashboard@sha256:0f326784c56624f23833f0253360b78b54ce11960a3a2b034e917164b7261077
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false

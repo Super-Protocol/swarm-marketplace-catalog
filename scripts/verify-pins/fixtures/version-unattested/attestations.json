@@ -1,0 +1,8 @@
+{
+  "ghcr.io/super-protocol/cohort-agent/gate@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": {
+    "error": "via the registry: Error: no attestations found in the OCI registry. Retry the command without the --bundle-from-oci flag to check GitHub for the attestation; via the GitHub API: Error: HTTP 404: Not Found"
+  },
+  "ghcr.io/super-protocol/cohort-agent/node@sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee": {
+    "error": "via the registry: Error: no attestations found in the OCI registry. Retry the command without the --bundle-from-oci flag to check GitHub for the attestation; via the GitHub API: Error: HTTP 404: Not Found"
+  }
+}
