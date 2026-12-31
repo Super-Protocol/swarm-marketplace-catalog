@@ -34,7 +34,7 @@ metadata:
 
     Its model calls run inside NeMo Guardrails' input and output rails, configured in the same
     signed pack and recorded on every call.
-  version: "0.2.0"
+  version: "0.2.1"
   category: ai-agents
   sourceRepo: https://github.com/Super-Protocol/cohort-agent
   license: Apache-2.0
@@ -202,52 +202,54 @@ components:
       repoUrl: https://super-protocol.github.io/swarm-marketplace-catalog/charts
       chart: cohort-agent
       version: "0.2.0"
-    # Built from `main` at 4c91e4c20249230761e2d87e1d11bafab17eb778 by the Images
-    # workflow, run 53039624349, and copied from the digests that run read back
+    # Built from `main` at 670ef3d6a81afb786d0884de921907861b62a6b5 by the Images
+    # workflow, run 53048041268, and copied from the digests that run read back
     # from the registry after pushing each manifest (ADR-007 item 4) rather than
     # from a local pull — a digest resolved on a developer's machine is a digest of
-    # whatever that machine had. Each of the five is also what the build-provenance
-    # attestation that run pushed names: `gh attestation verify
+    # whatever that machine had. `gh attestation verify
     # oci://…@<digest> --repo Super-Protocol/cohort-agent` resolves to this commit
     # for all five, checked before these lines were written (SUP-1305).
     #
-    # That commit is `main` after the operator console — stage 2 of SUP-1375, 33
-    # commits on from 0.1.8's `a262f38`. What a reader needs to know about the pin
-    # is that **every image moved and four of them for reasons in the source**, and
-    # that there is now a fifth:
+    # **This version exists for one line.** `0.2.0` was measured and deployed to
+    # all five recording organizations, and the acceptance step it ends on — sign
+    # in as each role — could not be done on any of them: the console asked the
+    # realm for `scope=openid profile`, `organization-identity` 0.1.2 removes
+    # `profile` from the client's scopes so that no name and no e-mail reaches an
+    # access token (ADR-010 §3.3), and a scope a client may neither default to nor
+    # request is an `invalid_scope` refusal of the **whole** authorization request.
+    # The console asks for `openid` alone now (ADR-010 §7a item 4). `0.2.0` is
+    # published and SUP-108 forbids changing a published version in place, so the
+    # fix is a version.
     #
-    #   node         the whole of ADR-010's node half: OIDC token validation and
-    #                the three roles (SUP-1379), the sealed state and
-    #                enclave-held signing on an officer's request with receipts,
-    #                history and rollback (SUP-1380), peers applied (SUP-1381),
-    #                sessions, agent settings, data sources and organization
-    #                settings as signed state (SUP-1382, SUP-1403, SUP-1405), the
-    #                standards facts (SUP-1387), the rails pass around every model
-    #                call (SUP-1394) and the version check this listing's own
-    #                issue added (SUP-1384), plus the export and import of the
-    #                signed set (SUP-1404) and four handshake and boundary
-    #                corrections (SUP-1399, SUP-1401, SUP-1402, SUP-1408, SUP-1409)
-    #   dashboard    the console: the sign-in, the door in front of every page of
-    #                the board hostname, the boundary editor on preview and apply,
-    #                history and rollback, peers, the Overview standards table and
-    #                the agent, sources and organization screens
-    #   gate         the ledger's public route (`/.well-known/cohort-agent/ledger`)
-    #                and the schemas the console and the session work added
-    #   guardrails   **new in this version.** The NeMo Guardrails sidecar, which is
-    #                why this is the first listing that can declare its digest at
-    #                all — and therefore the first that can put the container in
-    #                every Pod (ADR-010 §8.4)
-    #   records-mcp  rebuilt. `listing/` is in `.dockerignore` but `apps/` and
-    #                `packages/` are not and every Dockerfile starts from
-    #                `COPY . .`, so a change under either busts its build cache;
-    #                nothing under `apps/records-mcp/` changed in these 33 commits
+    # Four of the five digests moved and the fifth did not, and which is which is a
+    # fact about the source rather than about the build:
     #
-    # Unlike 0.1.8, this version is **not** a re-render of its predecessor with
-    # different image references: the Pod gains a container, a volume and a mount,
-    # the chart gains a `PersistentVolumeClaim` and a third Secret, and the public
-    # ConfigMap gains the console's origin. That is chart `0.2.0` (its own
-    # `Chart.yaml` says what changed), and it is why the number below had to be
-    # measured again from scratch rather than diffed against 0.1.8's snapshot.
+    #   dashboard    the fix itself, in `src/server/oidc.ts`
+    #   node         `apps/node` moved for SUP-1414 and SUP-1415 — the apply's
+    #                compare-and-swap is the generation and its replay guard the
+    #                pair, and an apply closes the agreements whose pair moved —
+    #                plus this issue's own dedup of the guardrails start-up
+    #                deadline. Those two are **not** in `0.2.0`, which is the one
+    #                reason this is not purely a dashboard bump
+    #   gate         `packages/schemas` moved with them and the gate is in that
+    #                package's dependents, so the new schemas are in its image
+    #                although nothing under `apps/gate/` changed
+    #   records-mcp  rebuilt. Every Dockerfile here starts from `COPY . .` and only
+    #                `listing/` is in `.dockerignore`, so a change under `apps/` or
+    #                `packages/` busts its build cache; nothing under
+    #                `apps/records-mcp/` changed
+    #   guardrails   **byte-identical to `0.2.0`'s** — the same digest, not merely
+    #                the same source. That image's content is a function of
+    #                `apps/guardrails/` and a base image pinned by digest and of
+    #                nothing else, so it is reproducible across commits: the
+    #                registry holds eight build-provenance attestations for this one
+    #                manifest, one per branch tip that built it, `4c91e4c` and
+    #                `670ef3d` among them. It is the one image here for which
+    #                "same software built again" produces the same number.
+    #
+    # The chart is `0.2.0`'s, unchanged: nothing in this version touches a
+    # template, a value or the Pod spec, which is why the render differs in four
+    # image references and in nothing else.
     #
     # Pinned by digest and not by `:main-<sha>`, and not as a formality: a tag is
     # a name a registry may point anywhere, so a moving tag leaves these
@@ -260,15 +262,15 @@ components:
     # this deployment runs.
     images:
       - name: ghcr.io/super-protocol/cohort-agent/gate
-        digest: sha256:ecff6bd1636692d8086b54f84b7ef11d3a31c123defa2c41295429aac2550fc1
+        digest: sha256:12b6c829c091f9949d0ca149893f0586d811f5fda887a8ab6b19ed07f7e2e652
       - name: ghcr.io/super-protocol/cohort-agent/node
-        digest: sha256:6ce7d3629edd7290a5776546e62e484d4385c69ef1abdf55dc8dbabf3730e53b
+        digest: sha256:4a8e9d7de51b156d53522483ab3ca1460d1bf82b0d3905b80eed475c6657d7ce
       - name: ghcr.io/super-protocol/cohort-agent/records-mcp
-        digest: sha256:bcb609f7cb8a0e00225437f3b6bc691605dc7dd415317615b2459e40493a9a57
+        digest: sha256:bf72206139f834c3cad3f2c64d81f8956e532450f97725fd5713665f287c7b19
       - name: ghcr.io/super-protocol/cohort-agent/guardrails
         digest: sha256:0d0b09a6e65d8917c9e7d7e91dcc502062df275a76e9c72ae5ff6a7e1fef79c8
       - name: ghcr.io/super-protocol/cohort-agent/dashboard
-        digest: sha256:53d9dd72f0ee2c667845ceaecf94a0807777b794aa35b9f49a1f6a6c43e7e716
+        digest: sha256:738edeae669026323a1103662ef53ec609769493ef99aaa684370adeca7356bb
     deployment:
       values:
         base:
@@ -353,19 +355,19 @@ components:
           images:
             gate:
               repository: ghcr.io/super-protocol/cohort-agent/gate
-              digest: sha256:ecff6bd1636692d8086b54f84b7ef11d3a31c123defa2c41295429aac2550fc1
+              digest: sha256:12b6c829c091f9949d0ca149893f0586d811f5fda887a8ab6b19ed07f7e2e652
             node:
               repository: ghcr.io/super-protocol/cohort-agent/node
-              digest: sha256:6ce7d3629edd7290a5776546e62e484d4385c69ef1abdf55dc8dbabf3730e53b
+              digest: sha256:4a8e9d7de51b156d53522483ab3ca1460d1bf82b0d3905b80eed475c6657d7ce
             recordsMcp:
               repository: ghcr.io/super-protocol/cohort-agent/records-mcp
-              digest: sha256:bcb609f7cb8a0e00225437f3b6bc691605dc7dd415317615b2459e40493a9a57
+              digest: sha256:bf72206139f834c3cad3f2c64d81f8956e532450f97725fd5713665f287c7b19
             guardrails:
               repository: ghcr.io/super-protocol/cohort-agent/guardrails
               digest: sha256:0d0b09a6e65d8917c9e7d7e91dcc502062df275a76e9c72ae5ff6a7e1fef79c8
             dashboard:
               repository: ghcr.io/super-protocol/cohort-agent/dashboard
-              digest: sha256:53d9dd72f0ee2c667845ceaecf94a0807777b794aa35b9f49a1f6a6c43e7e716
+              digest: sha256:738edeae669026323a1103662ef53ec609769493ef99aaa684370adeca7356bb
 
 outputs:
   - id: identityDocument
@@ -433,72 +435,50 @@ outputs:
 
 evidence:
   # ---------------------------------------------------------------------------
-  # Measured, not derived — two real deployments of `0.2.0-rc.1`, which renders
+  # Measured, not derived — two real deployments of `0.2.1-rc.1`, which renders
   # exactly what this version renders, on 2026-12-31:
   #
-  #   Clinic        `cohort-rec-a`, deployment c2415b62-1a10-45d1-bb5b-05838007cecd
-  #   Laboratory A  `cohort-rec-b`, deployment 2f8b4206-ce67-4378-8be4-754d5ceeaa89
+  #   Clinic        `cohort-rec-a`, deployment 5fdaf69b-758f-467a-b2d2-8f770c25b756
+  #   Laboratory A  `cohort-rec-b`, deployment f7f5f94f-c9fc-4221-a2b3-435ab5da812d
   #
   # Two organizations, two clouds, two namespaces, two pairs of hostnames, two
   # officer keys, two signed packs and two policy sets — and the published
   # snapshots are **byte-identical**: 10 resources, 12,069 bytes, the same number
-  # on both. Read from the cloud (`GET …/deployments/<id>/evidence`), not from
-  # the marketplace's pre-apply render, which is a different number and the
-  # reason this comment names its source (SUP-1269).
+  # on both. Read from the cloud (`GET …/deployments/<id>/evidence`), not from the
+  # marketplace's pre-apply render, which is a different number and the reason this
+  # comment names its source (SUP-1269).
   #
-  # The Clinic of this measurement carries a real Confidential Router endpoint
-  # with its key in `credentials` and — new here — the rails configuration its
-  # officer signed, so one of the two ran the `guardrails` sidecar with rails and
-  # the other ran it inert, as a laboratory does. **Both published the same
-  # number.** That is §8.4 witnessed rather than asserted: the container is in the
-  # Pod either way, so the Pod spec does not differ by role.
+  # The Clinic of this measurement carries a real Confidential Router endpoint with
+  # its key in `credentials` and the rails configuration its officer signed, so one
+  # of the two ran the `guardrails` sidecar with rails and the other ran it inert;
+  # both packs name an identity provider, so both nodes sealed their state onto the
+  # claim and bootstrapped generation 0. All four measurement Pods came up with
+  # five ready containers and zero restarts.
   #
-  # **Both packs name an identity provider**, which is what makes this a
-  # measurement of the operator console rather than of 0.1.8 with new images: each
-  # node sealed its state onto the claim, bootstrapped generation 0 and published
-  # `console.initialised` with `reason: state.absent`, signed by the organization
-  # signing key it had just generated — read back from
-  # `/.well-known/cohort-agent/ledger/provenance.json` on both. The board hostname
-  # answers `307 → /sign-in` on its root, which is the door of §1.5 in front of
-  # every page. **The claim is `Bound` within the bring-up** (Q18): a Pod whose
-  # `ReadWriteOnce` claim had not bound would sit `Pending` on `FailedScheduling`,
-  # and all four measurement Pods came up `Running` with five ready containers and
-  # zero restarts.
+  # **The same 12,069 bytes over the same 10 resources as `0.2.0`, four image
+  # references apart.** This version changes no template, no value and nothing in
+  # the Pod spec but the images, which is the one case where a digest move can be
+  # accounted for line by line — and it was: diffed resource by resource against
+  # `0.2.0`'s own published snapshot. `guardrails` is the same reference in both,
+  # because that image is byte-reproducible; the other four moved for the reasons
+  # the pin comment above gives.
   #
-  # Zero restarts is also what says the node's new start-up check works against a
-  # real container rather than a stand-in: a node whose pack signs rails now asks
-  # the sidecar which library version it runs and refuses to start when the two
-  # disagree (ADR-010 §8a, SUP-1384). The Clinic's pack signs NeMo Guardrails
-  # 0.25.0, the image installs 0.25.0, and the node came up first time.
-  #
-  # **The claim object itself is not in the snapshot.** The platform collects ten
-  # kinds here — ConfigMap, Deployment, Ingress, RoleBinding, three Secrets,
-  # Service and two ServiceAccounts — and `PersistentVolumeClaim` is not among
-  # them, as `Job` is not (marketplace authoring guide). What *is* attested is the
-  # Deployment's volume, which names the claim and mounts it at
-  # `/var/lib/cohort/state` in `gate`, `node` and `dashboard`; the claim's own size
-  # and StorageClass are not. That is a fact about the platform rather than a
-  # choice here, and it does not weaken what the digest claims: the sealed state is
-  # defended by the envelope under `credentials.stateKey` and by the chain in the
-  # published ledger, never by the claim's manifest (§3.2, §6).
-  #
-  # 0.1.8 measured `b552a2ea…` over 9 resources and 9,976 bytes. This version is
-  # **not** a re-render of it: the Pod gains the `guardrails` container and the
-  # state volume, the chart gains the claim and the rails Secret, and the public
-  # ConfigMap gains the console's origin — the tenth resource in the list above is
-  # that Secret. So the number moved for the whole of chart `0.2.0` and five image
-  # references at once, and there was no honest way to diff it against 0.1.8's
-  # snapshot resource by resource, which is what 0.1.8 itself could do against
-  # 0.1.7.
+  # The one thing this measurement could not check is the thing the version exists
+  # for: a measurement board is not in any realm's `applicationOrigins`, so
+  # Keycloak refuses its redirect URI before it looks at a scope, and no sign-in
+  # can complete here. What is observable is that `/auth/login` on the measurement
+  # Clinic now redirects with `scope=openid` and no `profile` — the whole of the
+  # fix — and the three roles are signed in on the recording deployments, which are
+  # in their realms' origins (`listing/README.md`).
   #
   # What it costs to keep true: any change to the chart, to a pinned image, or to
-  # what the values render re-measures this. It is declared on 0.2.0 rather than
-  # on the `0.2.0-rc.1` that was measured because the marketplace leaves an
+  # what the values render re-measures this. It is declared on 0.2.1 rather than on
+  # the `0.2.1-rc.1` that was measured because the marketplace leaves an
   # already-published version alone, so a number added in place would never reach
   # it (SUP-108) — and a prerelease label rather than a patch bump because the
-  # recorded session and the public catalog have to ship ONE version. The render
-  # is identical: same chart 0.2.0, same five image digests, same values.
-  expectedDigest: "1cca0e0501fc1d50260316e6d635de54bcd4d1c354cfd8542a559eea53301c7a"
+  # recorded session and the public catalog have to ship ONE version. The render is
+  # identical: same chart 0.2.0, same five image digests, same values.
+  expectedDigest: "6bb70cdfa027212b03fffda4103a8ece639ea98a644445bac0758561e14f4e47"
   # ---------------------------------------------------------------------------
   # The exclusions are a property of the chart rather than of the measurement:
   # they name the fields that carry the hostnames the operator chose, which is
