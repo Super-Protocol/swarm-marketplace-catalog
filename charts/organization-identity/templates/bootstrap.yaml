@@ -46,9 +46,19 @@ in full, and everything that differs per deployment reaches it as environment fr
 {{- $secondFactor := ternary "true" "false" (eq (toString .Values.officerSecondFactor) "true") }}
 {{- $userLines := list }}
 {{- range $role, $password := .Values.testUsers }}
-{{- if $password }}
+{{- if and $password (eq (toString $.Values.testUsersEnabled) "true") }}
 {{- $userLines = append $userLines (printf "%s|%s" $role $password) }}
 {{- end }}
+{{- end }}
+{{- $officer := .Values.firstOfficer }}
+{{- if and $officer.username (not (regexMatch "^[A-Za-z0-9._@-]+$" (toString $officer.username))) }}
+{{- fail (printf "firstOfficer.username %q — letters, digits and . _ @ - only" $officer.username) }}
+{{- end }}
+{{- if and $officer.username (or (not $officer.email) (not $officer.password)) }}
+{{- fail "firstOfficer: a username needs an e-mail and a one-time password beside it" }}
+{{- end }}
+{{- if and $officer.email (not (regexMatch "^[^@\\s\"]+@[^@\\s\"]+\\.[^@\\s\"]+$" (toString $officer.email))) }}
+{{- fail (printf "firstOfficer.email %q is not an e-mail address" $officer.email) }}
 {{- end }}
 apiVersion: v1
 kind: Secret
@@ -71,6 +81,10 @@ stringData:
   ROLES: {{ join "\n" $roleLines | quote }}
   # One `role|password` per line; the username is the role.
   TEST_USERS: {{ join "\n" $userLines | quote }}
+  # The organization's first officer, when the deployment names one; empty otherwise.
+  OFFICER_USERNAME: {{ default "" $officer.username | quote }}
+  OFFICER_EMAIL: {{ default "" $officer.email | quote }}
+  OFFICER_PASSWORD: {{ default "" $officer.password | quote }}
 ---
 # The realm policy a deployment may choose that a peer has reason to check, kept out of the
 # Secret so that the evidence says which way it went.
@@ -119,13 +133,15 @@ data:
     }
     login
 
-    # JSON string escaping for the free-text values (display name, client secret).
+    # JSON string escaping, applied to every value interpolated into a JSON document — the
+    # chart validates realm, client id and origins, but an escaped value cannot break out even
+    # if a validation is loosened later.
     js() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
 
     echo "== realm $REALM =="
     REALM_JSON=$(cat <<JSON
     {
-      "realm": "$REALM",
+      "realm": "$(js "$REALM")",
       "enabled": true,
       "displayName": "$(js "$REALM_DISPLAY_NAME")",
       "sslRequired": "external",
@@ -172,14 +188,14 @@ data:
     REDIRECTS=""; ORIGINS=""; LOGOUT=""
     while read -r O; do
       [ -n "$O" ] || continue
-      REDIRECTS="$REDIRECTS${REDIRECTS:+,}\"$O/*\""
-      ORIGINS="$ORIGINS${ORIGINS:+,}\"$O\""
-      LOGOUT="$LOGOUT${LOGOUT:+##}$O/*"
+      REDIRECTS="$REDIRECTS${REDIRECTS:+,}\"$(js "$O")/*\""
+      ORIGINS="$ORIGINS${ORIGINS:+,}\"$(js "$O")\""
+      LOGOUT="$LOGOUT${LOGOUT:+##}$(js "$O")/*"
     done <<< "$CLIENT_ORIGINS"
     CLIENT_JSON=$(cat <<JSON
     {
-      "clientId": "$CLIENT_ID",
-      "name": "$CLIENT_ID",
+      "clientId": "$(js "$CLIENT_ID")",
+      "name": "$(js "$CLIENT_ID")",
       "enabled": true,
       "protocol": "openid-connect",
       "publicClient": false,
@@ -190,7 +206,7 @@ data:
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
       "frontchannelLogout": true,
-      "fullScopeAllowed": true,
+      "fullScopeAllowed": false,
       "redirectUris": [$REDIRECTS],
       "webOrigins": [$ORIGINS],
       "attributes": {
@@ -252,7 +268,7 @@ data:
       "protocol": "openid-connect",
       "protocolMapper": "oidc-audience-mapper",
       "config": {
-        "included.client.audience": "$CLIENT_ID",
+        "included.client.audience": "$(js "$CLIENT_ID")",
         "id.token.claim": "false",
         "access.token.claim": "true",
         "introspection.token.claim": "true"
@@ -261,9 +277,30 @@ data:
     JSON
     )"
 
+    # Not full-scope: only the realm roles mapped here reach a token, so neither Keycloak's
+    # `default-roles-<realm>`, `offline_access`, `uma_authorization` nor any client role (the
+    # account console's, or `realm-management` for a person who also administers the realm)
+    # rides along in the bearer token the console forwards.
+    echo "== role scope =="
+    while IFS='|' read -r NAME _; do
+      [ -n "$NAME" ] || continue
+      ROLE_JSON=$($KCADM get $CFG "roles/$NAME" -r "$REALM") || exit 1
+      echo "[$ROLE_JSON]" | $KCADM create $CFG "clients/$CID/scope-mappings/realm" -r "$REALM" -f - || exit 1
+      echo "   $NAME: mapped"
+    done <<< "$ROLES"
+    EXTRA=$($KCADM get $CFG "clients/$CID/scope-mappings/realm" -r "$REALM" --fields name --format csv --noquotes \
+      | grep -vxF -f <(printf '%s\n' "$ROLES" | cut -d'|' -f1))
+    for NAME in $EXTRA; do
+      ROLE_JSON=$($KCADM get $CFG "roles/$NAME" -r "$REALM") || exit 1
+      echo "[$ROLE_JSON]" | $KCADM delete $CFG "clients/$CID/scope-mappings/realm" -r "$REALM" -f - || exit 1
+      echo "   $NAME: unmapped"
+    done
+
     # ADR-010 §3.3: the access token carries no e-mail. The realm's `email` and `profile` scopes
-    # write their claims into every token, so the client drops both and maps the e-mail into the
-    # ID token and userinfo alone. `basic` (`sub`, `auth_time`), `roles`, `acr` and `web-origins`
+    # write their claims into every token, so the client drops both, maps the e-mail into the ID
+    # token and userinfo alone, and maps `preferred_username` — the name the node records as the
+    # actor — into every token. No `name`, `given_name` or `family_name` anywhere: the display name
+    # is the username. `basic` (`sub`, `auth_time`), `roles`, `acr` and `web-origins`
     # stay, and are restored if an administrator removed one.
     echo "== client scopes =="
     login
@@ -308,6 +345,24 @@ data:
     JSON
     )"
 
+    mapper username "$(cat <<JSON
+    {
+      "name": "username",
+      "protocol": "openid-connect",
+      "protocolMapper": "oidc-usermodel-attribute-mapper",
+      "config": {
+        "user.attribute": "username",
+        "claim.name": "preferred_username",
+        "jsonType.label": "String",
+        "id.token.claim": "true",
+        "access.token.claim": "true",
+        "userinfo.token.claim": "true",
+        "introspection.token.claim": "true"
+      }
+    }
+    JSON
+    )"
+
     # ADR-010 §1.2: a second factor on `officer`. A copy of Keycloak's `browser` flow whose
     # conditional OTP subflow is gated on the role instead of on the user having configured OTP,
     # so an officer without an authenticator is made to enroll one at the next sign-in. The copy
@@ -323,7 +378,7 @@ data:
       echo "   $FLOW: copied from browser"
     fi
     EXECS=$($KCADM get $CFG "$SUBPATH" -r "$REALM" --fields id,providerId,requirement,authenticationConfig --format csv --noquotes) || exit 1
-    echo "$EXECS" | awk -F, '$2 == "conditional-user-configured" { print $1 }' | while read -r EID; do
+    for EID in $(echo "$EXECS" | awk -F, '$2 == "conditional-user-configured" { print $1 }'); do
       $KCADM delete $CFG "authentication/executions/$EID" -r "$REALM" || exit 1
       echo "   condition user-configured: removed"
     done
@@ -347,7 +402,13 @@ data:
     else
       echo "$CONFIG_JSON" | $KCADM create $CFG "authentication/executions/$ROLE_EID/config" -r "$REALM" -f - || exit 1
     fi
-    echo "   condition: role officer, OTP Form required"
+    # The subflow's shape, read back: exactly the role condition and the OTP Form, both
+    # required, and no user-configured condition left to AND with the role.
+    SHAPE=$($KCADM get $CFG "$SUBPATH" -r "$REALM" --fields providerId,requirement --format csv --noquotes) || exit 1
+    if [ "$(echo "$SHAPE" | sort | tr '\n' ' ')" != "auth-otp-form,REQUIRED conditional-user-role,REQUIRED " ]; then
+      echo "   $SUBFLOW is not role condition + OTP Form, both required:"; echo "$SHAPE"; exit 1
+    fi
+    echo "   condition: role officer, OTP Form required (checked)"
     if [ "${OFFICER_SECOND_FACTOR:-true}" = "true" ]; then BOUND=$FLOW; else BOUND=browser; fi
     $KCADM update $CFG "realms/$REALM" -s "browserFlow=$BOUND" || exit 1
     echo "   realm browser flow: $BOUND"
@@ -371,6 +432,31 @@ data:
       $KCADM add-roles $CFG -r "$REALM" --uusername "$USERNAME" --rolename "$ROLE" || exit 1
       echo "   $USERNAME: password set, role $ROLE granted"
     done <<< "$TEST_USERS"
+
+    if [ -n "${OFFICER_USERNAME:-}" ]; then
+      echo "== first officer =="
+      login
+      OID=$($KCADM get $CFG users -r "$REALM" -q "username=$OFFICER_USERNAME" -q exact=true --fields id --format csv --noquotes | head -1)
+      if [ -z "$OID" ]; then
+        # Created once, with the one-time password to be replaced and an authenticator to be
+        # enrolled at the first sign-in; a later run leaves the person alone.
+        cat <<JSON | $KCADM create $CFG users -r "$REALM" -f - || exit 1
+    {
+      "username": "$(js "$OFFICER_USERNAME")",
+      "email": "$(js "$OFFICER_EMAIL")",
+      "emailVerified": true,
+      "enabled": true,
+      "requiredActions": ["UPDATE_PASSWORD", "CONFIGURE_TOTP"],
+      "credentials": [{ "type": "password", "value": "$(js "$OFFICER_PASSWORD")", "temporary": true }]
+    }
+    JSON
+        echo "   created, password to be changed and an authenticator enrolled at first sign-in"
+      else
+        echo "   exists"
+      fi
+      $KCADM add-roles $CFG -r "$REALM" --uusername "$OFFICER_USERNAME" --rolename officer || exit 1
+      echo "   role officer granted"
+    fi
 
     echo "== issuer =="
     ISSUER=$(curl -sf "$SRV/realms/$REALM/.well-known/openid-configuration" -H "X-Forwarded-Proto: https" -H "X-Forwarded-Host: $ISSUER_HOST" \
@@ -402,7 +488,7 @@ spec:
         # converge nothing. A changed template is refused as immutable, and the cloud deletes and
         # re-creates the Job. The generated admin password is in the hashed string, so the clear
         # manifest carries no bare hash of any one secret.
-        checksum/bootstrap-env: {{ printf "%s|%s|%s|%s" .Values.adminPassword .Values.client.secret (default $realm .Values.realmDisplayName) (join "\n" $userLines) | sha256sum }}
+        checksum/bootstrap-env: {{ printf "%s|%s|%s|%s|%s|%s|%s" .Values.adminPassword .Values.client.secret (default $realm .Values.realmDisplayName) (join "\n" $userLines) (default "" $officer.username) (default "" $officer.email) (default "" $officer.password) | sha256sum }}
     spec:
       restartPolicy: OnFailure
       containers:

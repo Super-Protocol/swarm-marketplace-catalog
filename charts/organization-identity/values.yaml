@@ -41,6 +41,18 @@ roles:
 # deployment with it off publishes a different digest from the one the listing declares.
 officerSecondFactor: true
 
+# The organization's first officer, created once with the `officer` role, a one-time password
+# to replace and an authenticator to enroll at the first sign-in. All three or none; a later run
+# leaves the person alone, so a reconfigure never resets an officer.
+firstOfficer:
+  username: ""
+  email: ""
+  password: ""
+
+# Create the test users below. A recording or development deployment wants them; an
+# organization with a first officer usually does not.
+testUsersEnabled: true
+
 # One test user per role, `<role>` / `<password>`, with email `<role>@<realm>.invalid` — a
 # reserved name that can never receive mail. An entry with an empty password is skipped, so a
 # deployment that wants no test users leaves them blank.

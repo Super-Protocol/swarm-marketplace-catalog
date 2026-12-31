@@ -22,7 +22,10 @@ type: application
 # role-conditional copy of the browser flow (`officerSecondFactor`), no e-mail or profile claims
 # in the access token (the e-mail goes to the ID token and userinfo only), a bootstrap Job that
 # re-runs when only a secret-bearing input changes (`checksum/bootstrap-env`), and the client
-# secret JSON-escaped like the display name.
+# secret JSON-escaped like the display name. After the CTO review: `preferred_username` in every
+# token (the actor the node records, ADR-010 §3.3), the client not full-scope with exactly the
+# three roles mapped, the OTP subflow's shape asserted on every run, every interpolated JSON value
+# escaped, an optional first officer and a switch for the test users.
 version: 0.1.2
 appVersion: "26.1.2"
 dependencies:

@@ -468,6 +468,15 @@ else
 fi
 rm -f /tmp/tfm-bind-diff.$$
 
+note "organization-identity: the client and the access token the bootstrap makes"
+if output=$(helm template organization-identity-identity charts/organization-identity -n organization-identity \
+      -f charts/tests/cases/organization-identity.yaml | python3 charts/tests/identity_realm.py); then
+  printf '%s\n' "$output"
+else
+  printf '%s\n' "$output"
+  fail "charts/tests/identity_realm.py"
+fi
+
 note "every rendered container clears a cluster space's LimitRange"
 if output=$(python3 charts/tests/limitrange.py); then
   printf '%s\n' "$output"

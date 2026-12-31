@@ -16,9 +16,11 @@ Job that converges one realm. Listing: `apps/organization-identity`.
 | Redirects | `<origin>/*` for each of `client.origins`; also `http://localhost:*` and `http://127.0.0.1:*` when `client.allowLocalhost` |
 | Roles | realm roles `officer`, `operator`, `viewer`, as a flat `roles` array in the ID token, the access token, userinfo and introspection |
 | Audience | the access token's `aud` includes the client id |
-| Claims | default client scopes `basic` (`sub`, `auth_time`), `roles`, `acr`, `web-origins`; no `email` or `profile` scope, so the access token carries no e-mail, name or `preferred_username`; the e-mail is mapped into the ID token and userinfo only (ADR-010 §3.3) |
-| Second factor | `officerSecondFactor` (default on): an officer signs in with a password and a TOTP code, and enrolls an authenticator at the first sign-in; operators and viewers use a password alone |
-| Test users | `officer`, `operator`, `viewer`, each holding the role of its name, email `<role>@<realm>.invalid` |
+| Claims | default client scopes `basic` (`sub`, `auth_time`), `roles`, `acr`, `web-origins`; no `email` or `profile` scope. Client mappers: `preferred_username` (from the username) in every token and userinfo — the name the node records as the actor, and the display name; the e-mail in the ID token and userinfo only. No `name`, `given_name` or `family_name` anywhere (ADR-010 §3.3) |
+| Scope | the client is not full-scope and maps exactly the three roles, so `roles` and `realm_access.roles` hold only `officer`, `operator`, `viewer` — no `default-roles-<realm>`, `offline_access`, `uma_authorization`, and no `resource_access` |
+| Second factor | `officerSecondFactor` (default on): an officer signs in with a password and a TOTP code, and enrolls an authenticator at the first sign-in; operators and viewers use a password alone. **`acr` reads `"1"` after an OTP sign-in too** — the realm maps no levels of authentication in 0.1.2, so `acr` is not a second-factor signal (ADR-010 Q24) |
+| First officer | `firstOfficer.{username,email,password}` (all or none): created once with the `officer` role, `UPDATE_PASSWORD` and `CONFIGURE_TOTP` required, the password temporary; a later run only re-grants the role |
+| Test users | `officer`, `operator`, `viewer`, each holding the role of its name, email `<role>@<realm>.invalid`, when `testUsersEnabled` (default on) |
 
 The `roles` claim also carries Keycloak's own defaults (`default-roles-<realm>`,
 `offline_access`, `uma_authorization`). A resource server maps the three names it knows and
@@ -41,7 +43,9 @@ Keycloak's `browser` flow in which the *Browser - Conditional OTP* subflow is ga
 *Condition - user role* = `officer` (in place of *Condition - user configured*), with *OTP Form*
 required. An officer who has no authenticator is therefore sent to *Mobile Authenticator Setup*
 at the next sign-in, and asked for a code at every sign-in after that. The copy is made once;
-each run restores the condition and the requirements if an administrator changed them, and binds
+each run restores the condition and the requirements if an administrator changed them, reads the
+subflow back and fails unless it is exactly the role condition and the OTP Form, both required,
+and binds
 the flow — or Keycloak's own `browser` flow when `officerSecondFactor` is off. The switch lives in
 the attested `idp-bootstrap-policy` ConfigMap, so a deployment with it off publishes a different
 digest from the one the listing declares. What the evidence attests is what the bootstrap
