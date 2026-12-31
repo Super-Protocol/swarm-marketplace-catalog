@@ -21,6 +21,10 @@ stringData:
   ROLES: "officer|May change the boundary and the approvals\noperator|May run sessions and manage data sources\nviewer|May read"
   # One `role|password` per line; the username is the role.
   TEST_USERS: "officer|officer-password-golden\noperator|operator-password-golden\nviewer|viewer-password-golden"
+  # The organization's first officer, when the deployment names one; empty otherwise.
+  OFFICER_USERNAME: ""
+  OFFICER_EMAIL: ""
+  OFFICER_PASSWORD: ""
 ---
 # Source: organization-identity/templates/keycloak-env.yaml
 apiVersion: v1
@@ -60,6 +64,19 @@ stringData:
   admin-password: "admin-password-golden-only"
 ---
 # Source: organization-identity/templates/bootstrap.yaml
+# The realm policy a deployment may choose that a peer has reason to check, kept out of the
+# Secret so that the evidence says which way it went.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: idp-bootstrap-policy
+  labels:
+    app.kubernetes.io/name: organization-identity
+    app.kubernetes.io/instance: organization-identity-identity
+data:
+  OFFICER_SECOND_FACTOR: "true"
+---
+# Source: organization-identity/templates/bootstrap.yaml
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -95,13 +112,15 @@ data:
     }
     login
 
-    # JSON string escaping for the few free-text values (display name, role descriptions).
+    # JSON string escaping, applied to every value interpolated into a JSON document — the
+    # chart validates realm, client id and origins, but an escaped value cannot break out even
+    # if a validation is loosened later.
     js() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
 
     echo "== realm $REALM =="
     REALM_JSON=$(cat <<JSON
     {
-      "realm": "$REALM",
+      "realm": "$(js "$REALM")",
       "enabled": true,
       "displayName": "$(js "$REALM_DISPLAY_NAME")",
       "sslRequired": "external",
@@ -148,25 +167,25 @@ data:
     REDIRECTS=""; ORIGINS=""; LOGOUT=""
     while read -r O; do
       [ -n "$O" ] || continue
-      REDIRECTS="$REDIRECTS${REDIRECTS:+,}\"$O/*\""
-      ORIGINS="$ORIGINS${ORIGINS:+,}\"$O\""
-      LOGOUT="$LOGOUT${LOGOUT:+##}$O/*"
+      REDIRECTS="$REDIRECTS${REDIRECTS:+,}\"$(js "$O")/*\""
+      ORIGINS="$ORIGINS${ORIGINS:+,}\"$(js "$O")\""
+      LOGOUT="$LOGOUT${LOGOUT:+##}$(js "$O")/*"
     done <<< "$CLIENT_ORIGINS"
     CLIENT_JSON=$(cat <<JSON
     {
-      "clientId": "$CLIENT_ID",
-      "name": "$CLIENT_ID",
+      "clientId": "$(js "$CLIENT_ID")",
+      "name": "$(js "$CLIENT_ID")",
       "enabled": true,
       "protocol": "openid-connect",
       "publicClient": false,
       "clientAuthenticatorType": "client-secret",
-      "secret": "$CLIENT_SECRET",
+      "secret": "$(js "$CLIENT_SECRET")",
       "standardFlowEnabled": true,
       "implicitFlowEnabled": false,
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
       "frontchannelLogout": true,
-      "fullScopeAllowed": true,
+      "fullScopeAllowed": false,
       "redirectUris": [$REDIRECTS],
       "webOrigins": [$ORIGINS],
       "attributes": {
@@ -228,7 +247,7 @@ data:
       "protocol": "openid-connect",
       "protocolMapper": "oidc-audience-mapper",
       "config": {
-        "included.client.audience": "$CLIENT_ID",
+        "included.client.audience": "$(js "$CLIENT_ID")",
         "id.token.claim": "false",
         "access.token.claim": "true",
         "introspection.token.claim": "true"
@@ -236,6 +255,142 @@ data:
     }
     JSON
     )"
+
+    # Not full-scope: only the realm roles mapped here reach a token, so neither Keycloak's
+    # `default-roles-<realm>`, `offline_access`, `uma_authorization` nor any client role (the
+    # account console's, or `realm-management` for a person who also administers the realm)
+    # rides along in the bearer token the console forwards.
+    echo "== role scope =="
+    while IFS='|' read -r NAME _; do
+      [ -n "$NAME" ] || continue
+      ROLE_JSON=$($KCADM get $CFG "roles/$NAME" -r "$REALM") || exit 1
+      echo "[$ROLE_JSON]" | $KCADM create $CFG "clients/$CID/scope-mappings/realm" -r "$REALM" -f - || exit 1
+      echo "   $NAME: mapped"
+    done <<< "$ROLES"
+    EXTRA=$($KCADM get $CFG "clients/$CID/scope-mappings/realm" -r "$REALM" --fields name --format csv --noquotes \
+      | grep -vxF -f <(printf '%s\n' "$ROLES" | cut -d'|' -f1))
+    for NAME in $EXTRA; do
+      ROLE_JSON=$($KCADM get $CFG "roles/$NAME" -r "$REALM") || exit 1
+      echo "[$ROLE_JSON]" | $KCADM delete $CFG "clients/$CID/scope-mappings/realm" -r "$REALM" -f - || exit 1
+      echo "   $NAME: unmapped"
+    done
+
+    # ADR-010 §3.3: the access token carries no e-mail. The realm's `email` and `profile` scopes
+    # write their claims into every token, so the client drops both, maps the e-mail into the ID
+    # token and userinfo alone, and maps `preferred_username` — the name the node records as the
+    # actor — into every token. No `name`, `given_name` or `family_name` anywhere: the display name
+    # is the username. `basic` (`sub`, `auth_time`), `roles`, `acr` and `web-origins`
+    # stay, and are restored if an administrator removed one.
+    echo "== client scopes =="
+    login
+    scope_id() {
+      $KCADM get $CFG "$1" -r "$REALM" --fields id,name --format csv --noquotes \
+        | awk -F, -v n="$2" '$2 == n { print $1; exit }'
+    }
+    for S in email profile; do
+      SID=$(scope_id "clients/$CID/default-client-scopes" "$S")
+      if [ -n "$SID" ]; then
+        $KCADM delete $CFG "clients/$CID/default-client-scopes/$SID" -r "$REALM" || exit 1
+        echo "   $S: removed"
+      else
+        echo "   $S: not a default"
+      fi
+    done
+    for S in basic roles acr web-origins; do
+      if [ -n "$(scope_id "clients/$CID/default-client-scopes" "$S")" ]; then
+        echo "   $S: default"
+        continue
+      fi
+      SID=$(scope_id client-scopes "$S")
+      if [ -z "$SID" ]; then echo "   $S: the realm has no such client scope"; exit 1; fi
+      $KCADM update $CFG "clients/$CID/default-client-scopes/$SID" -r "$REALM" -b '{}' || exit 1
+      echo "   $S: added"
+    done
+    mapper email "$(cat <<JSON
+    {
+      "name": "email",
+      "protocol": "openid-connect",
+      "protocolMapper": "oidc-usermodel-property-mapper",
+      "config": {
+        "user.attribute": "email",
+        "claim.name": "email",
+        "jsonType.label": "String",
+        "id.token.claim": "true",
+        "access.token.claim": "false",
+        "userinfo.token.claim": "true",
+        "introspection.token.claim": "false"
+      }
+    }
+    JSON
+    )"
+
+    mapper username "$(cat <<JSON
+    {
+      "name": "username",
+      "protocol": "openid-connect",
+      "protocolMapper": "oidc-usermodel-attribute-mapper",
+      "config": {
+        "user.attribute": "username",
+        "claim.name": "preferred_username",
+        "jsonType.label": "String",
+        "id.token.claim": "true",
+        "access.token.claim": "true",
+        "userinfo.token.claim": "true",
+        "introspection.token.claim": "true"
+      }
+    }
+    JSON
+    )"
+
+    # ADR-010 §1.2: a second factor on `officer`. A copy of Keycloak's `browser` flow whose
+    # conditional OTP subflow is gated on the role instead of on the user having configured OTP,
+    # so an officer without an authenticator is made to enroll one at the next sign-in. The copy
+    # is made once; every run puts the condition back if an administrator changed it, and binds
+    # the flow, or Keycloak's own `browser` when the deployment turned the second factor off.
+    echo "== browser flow =="
+    login
+    FLOW=browser-officer-otp
+    SUBFLOW="$FLOW Browser - Conditional OTP"
+    SUBPATH="authentication/flows/${SUBFLOW// /%20}/executions"
+    if ! $KCADM get $CFG authentication/flows -r "$REALM" --fields alias --format csv --noquotes | grep -qx "$FLOW"; then
+      $KCADM create $CFG authentication/flows/browser/copy -r "$REALM" -s "newName=$FLOW" || exit 1
+      echo "   $FLOW: copied from browser"
+    fi
+    EXECS=$($KCADM get $CFG "$SUBPATH" -r "$REALM" --fields id,providerId,requirement,authenticationConfig --format csv --noquotes) || exit 1
+    for EID in $(echo "$EXECS" | awk -F, '$2 == "conditional-user-configured" { print $1 }'); do
+      $KCADM delete $CFG "authentication/executions/$EID" -r "$REALM" || exit 1
+      echo "   condition user-configured: removed"
+    done
+    ROLE_EID=$(echo "$EXECS" | awk -F, '$2 == "conditional-user-role" { print $1; exit }')
+    if [ -z "$ROLE_EID" ]; then
+      $KCADM create $CFG "$SUBPATH/execution" -r "$REALM" -s provider=conditional-user-role || exit 1
+      EXECS=$($KCADM get $CFG "$SUBPATH" -r "$REALM" --fields id,providerId,requirement,authenticationConfig --format csv --noquotes) || exit 1
+      ROLE_EID=$(echo "$EXECS" | awk -F, '$2 == "conditional-user-role" { print $1; exit }')
+      if [ -z "$ROLE_EID" ]; then echo "   could not resolve the role condition"; exit 1; fi
+      echo "   condition user-role: created"
+    fi
+    OTP_EID=$(echo "$EXECS" | awk -F, '$2 == "auth-otp-form" { print $1; exit }')
+    if [ -z "$OTP_EID" ]; then echo "   $SUBFLOW has no OTP Form"; exit 1; fi
+    for EID in "$ROLE_EID" "$OTP_EID"; do
+      echo "{ \"id\": \"$EID\", \"requirement\": \"REQUIRED\" }" | $KCADM update $CFG "$SUBPATH" -r "$REALM" -f - || exit 1
+    done
+    CONFIG_JSON='{ "alias": "officer-role", "config": { "condUserRole": "officer", "negate": "false" } }'
+    CFG_ID=$(echo "$EXECS" | awk -F, -v e="$ROLE_EID" '$1 == e { print $4; exit }')
+    if [ -n "$CFG_ID" ]; then
+      echo "$CONFIG_JSON" | sed "0,/{/s//{ \"id\": \"$CFG_ID\",/" | $KCADM update $CFG "authentication/config/$CFG_ID" -r "$REALM" -f - || exit 1
+    else
+      echo "$CONFIG_JSON" | $KCADM create $CFG "authentication/executions/$ROLE_EID/config" -r "$REALM" -f - || exit 1
+    fi
+    # The subflow's shape, read back: exactly the role condition and the OTP Form, both
+    # required, and no user-configured condition left to AND with the role.
+    SHAPE=$($KCADM get $CFG "$SUBPATH" -r "$REALM" --fields providerId,requirement --format csv --noquotes) || exit 1
+    if [ "$(echo "$SHAPE" | sort | tr '\n' ' ')" != "auth-otp-form,REQUIRED conditional-user-role,REQUIRED " ]; then
+      echo "   $SUBFLOW is not role condition + OTP Form, both required:"; echo "$SHAPE"; exit 1
+    fi
+    echo "   condition: role officer, OTP Form required (checked)"
+    if [ "${OFFICER_SECOND_FACTOR:-true}" = "true" ]; then BOUND=$FLOW; else BOUND=browser; fi
+    $KCADM update $CFG "realms/$REALM" -s "browserFlow=$BOUND" || exit 1
+    echo "   realm browser flow: $BOUND"
 
     echo "== test users =="
     login
@@ -256,6 +411,31 @@ data:
       $KCADM add-roles $CFG -r "$REALM" --uusername "$USERNAME" --rolename "$ROLE" || exit 1
       echo "   $USERNAME: password set, role $ROLE granted"
     done <<< "$TEST_USERS"
+
+    if [ -n "${OFFICER_USERNAME:-}" ]; then
+      echo "== first officer =="
+      login
+      OID=$($KCADM get $CFG users -r "$REALM" -q "username=$OFFICER_USERNAME" -q exact=true --fields id --format csv --noquotes | head -1)
+      if [ -z "$OID" ]; then
+        # Created once, with the one-time password to be replaced and an authenticator to be
+        # enrolled at the first sign-in; a later run leaves the person alone.
+        cat <<JSON | $KCADM create $CFG users -r "$REALM" -f - || exit 1
+    {
+      "username": "$(js "$OFFICER_USERNAME")",
+      "email": "$(js "$OFFICER_EMAIL")",
+      "emailVerified": true,
+      "enabled": true,
+      "requiredActions": ["UPDATE_PASSWORD", "CONFIGURE_TOTP"],
+      "credentials": [{ "type": "password", "value": "$(js "$OFFICER_PASSWORD")", "temporary": true }]
+    }
+    JSON
+        echo "   created, password to be changed and an authenticator enrolled at first sign-in"
+      else
+        echo "   exists"
+      fi
+      $KCADM add-roles $CFG -r "$REALM" --uusername "$OFFICER_USERNAME" --rolename officer || exit 1
+      echo "   role officer granted"
+    fi
 
     echo "== issuer =="
     ISSUER=$(curl -sf "$SRV/realms/$REALM/.well-known/openid-configuration" -H "X-Forwarded-Proto: https" -H "X-Forwarded-Host: $ISSUER_HOST" \
@@ -376,13 +556,22 @@ metadata:
   # A Job's pod template is immutable, so the name follows what the run converges to — the
   # chart version stands for the script — and a reconfigure prunes the superseded Job. Only
   # non-secret inputs are hashed: the name travels in the bundle in clear.
-  name: idp-bootstrap-5cf07e7a
+  name: idp-bootstrap-4bf72e82
   labels:
     app.kubernetes.io/name: organization-identity
     app.kubernetes.io/instance: organization-identity-identity
 spec:
   backoffLimit: 6
   template:
+    metadata:
+      annotations:
+        # The secret-bearing inputs, which the name above leaves out. The cloud applies over a
+        # completed Job with an unchanged pod template and leaves it alone, so without this a
+        # reconfigure that changes only the display name, the client secret or a password would
+        # converge nothing. A changed template is refused as immutable, and the cloud deletes and
+        # re-creates the Job. The generated admin password is in the hashed string, so the clear
+        # manifest carries no bare hash of any one secret.
+        checksum/bootstrap-env: a5565b2d39f240cc2a531154ce9c024fff98227bb465cd9fd2851f7e707d6345
     spec:
       restartPolicy: OnFailure
       containers:
@@ -392,6 +581,8 @@ spec:
           envFrom:
             - secretRef:
                 name: idp-bootstrap-env
+            - configMapRef:
+                name: idp-bootstrap-policy
           resources:
             limits:
               cpu: "1"
