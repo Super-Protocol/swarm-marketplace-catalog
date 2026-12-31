@@ -5,7 +5,7 @@ kind: Secret
 metadata:
   name: cohort-agent-cohort-agent-pack
   labels:
-    helm.sh/chart: cohort-agent-0.1.1
+    helm.sh/chart: cohort-agent-0.2.0
     app.kubernetes.io/name: cohort-agent
     app.kubernetes.io/instance: cohort-agent-cohort-agent
     app.kubernetes.io/version: "0.1.0"
@@ -25,7 +25,7 @@ kind: Secret
 metadata:
   name: cohort-agent-cohort-agent-policies
   labels:
-    helm.sh/chart: cohort-agent-0.1.1
+    helm.sh/chart: cohort-agent-0.2.0
     app.kubernetes.io/name: cohort-agent
     app.kubernetes.io/instance: cohort-agent-cohort-agent
     app.kubernetes.io/version: "0.1.0"
@@ -44,7 +44,7 @@ kind: ConfigMap
 metadata:
   name: cohort-agent-cohort-agent-public
   labels:
-    helm.sh/chart: cohort-agent-0.1.1
+    helm.sh/chart: cohort-agent-0.2.0
     app.kubernetes.io/name: cohort-agent
     app.kubernetes.io/instance: cohort-agent-cohort-agent
     app.kubernetes.io/version: "0.1.0"
@@ -58,6 +58,25 @@ data:
   hostname: "clinic.conf-apps.example.test"
   dashboardPeerStatusUrls: "https://pharma.conf-apps.example.test/public/status"
   dashboardBoardOrder: "pharma.conf-apps.example.test,clinic.conf-apps.example.test"
+  dashboardPublicUrl: "https://clinic-board.conf-apps.example.test"
+---
+# Source: cohort-agent/templates/pvc.yaml
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: cohort-agent-cohort-agent-state
+  labels:
+    helm.sh/chart: cohort-agent-0.2.0
+    app.kubernetes.io/name: cohort-agent
+    app.kubernetes.io/instance: cohort-agent-cohort-agent
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/managed-by: Helm
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
 ---
 # Source: cohort-agent/templates/service.yaml
 apiVersion: v1
@@ -65,7 +84,7 @@ kind: Service
 metadata:
   name: cohort-agent-cohort-agent
   labels:
-    helm.sh/chart: cohort-agent-0.1.1
+    helm.sh/chart: cohort-agent-0.2.0
     app.kubernetes.io/name: cohort-agent
     app.kubernetes.io/instance: cohort-agent-cohort-agent
     app.kubernetes.io/version: "0.1.0"
@@ -91,7 +110,7 @@ kind: Deployment
 metadata:
   name: cohort-agent-cohort-agent
   labels:
-    helm.sh/chart: cohort-agent-0.1.1
+    helm.sh/chart: cohort-agent-0.2.0
     app.kubernetes.io/name: cohort-agent
     app.kubernetes.io/instance: cohort-agent-cohort-agent
     app.kubernetes.io/version: "0.1.0"
@@ -110,7 +129,7 @@ spec:
   template:
     metadata:
       labels:
-        helm.sh/chart: cohort-agent-0.1.1
+        helm.sh/chart: cohort-agent-0.2.0
         app.kubernetes.io/name: cohort-agent
         app.kubernetes.io/instance: cohort-agent-cohort-agent
         app.kubernetes.io/version: "0.1.0"
@@ -199,7 +218,14 @@ spec:
             - name: COHORT_POLICY_DIR
               value: /etc/cohort/policies
             - name: COHORT_RECEIPTS_DIR
-              value: /var/lib/cohort/receipts
+              value: "/var/lib/cohort/state/receipts"
+            # Where the applied generations, the sealed signing key and the
+            # published ledger live (ADR-010 §3.1). A mount point the chart
+            # renders and not a trust decision: *whether* this deployment applies
+            # anything at all is the officer-signed trust section's to say, and a
+            # node whose pack authorizes no change writes nothing here.
+            - name: COHORT_STATE_DIR
+              value: "/var/lib/cohort/state"
             # Where the records server answers, inside this Pod. The same value in
             # every deployment: which dataset it serves is the pack's `datasetId`,
             # and a deployment with no pointer answers "no dataset" (SUP-1248).
@@ -233,8 +259,8 @@ spec:
             - name: policies
               mountPath: /etc/cohort/policies
               readOnly: true
-            - name: receipts
-              mountPath: /var/lib/cohort/receipts
+            - name: state
+              mountPath: "/var/lib/cohort/state"
           resources:
             limits:
               cpu: 500m
@@ -318,6 +344,15 @@ spec:
               value: "250"
             - name: COHORT_BOARD_TIMEOUT_MS
               value: "2000"
+            
+            - name: COHORT_CONSOLE_PUBLIC_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: cohort-agent-cohort-agent-public
+                  key: dashboardPublicUrl
+            
+            - name: COHORT_PACK_FILE
+              value: /etc/cohort/pack/pack.json
           ports:
             - name: board
               containerPort: 3000
@@ -336,6 +371,10 @@ spec:
             initialDelaySeconds: 15
             periodSeconds: 20
             timeoutSeconds: 5
+          volumeMounts:
+            - name: pack
+              mountPath: /etc/cohort/pack
+              readOnly: true
           resources:
             limits:
               cpu: 250m
@@ -350,9 +389,9 @@ spec:
         - name: policies
           secret:
             secretName: cohort-agent-cohort-agent-policies
-        - name: receipts
-          emptyDir:
-            sizeLimit: 512Mi
+        - name: state
+          persistentVolumeClaim:
+            claimName: cohort-agent-cohort-agent-state
 ---
 # Source: cohort-agent/templates/ingress.yaml
 apiVersion: networking.k8s.io/v1
@@ -360,7 +399,7 @@ kind: Ingress
 metadata:
   name: cohort-agent-cohort-agent
   labels:
-    helm.sh/chart: cohort-agent-0.1.1
+    helm.sh/chart: cohort-agent-0.2.0
     app.kubernetes.io/name: cohort-agent
     app.kubernetes.io/instance: cohort-agent-cohort-agent
     app.kubernetes.io/version: "0.1.0"

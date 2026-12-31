@@ -1,0 +1,35 @@
+{{/*
+The node's applied state (ADR-010 §3.1).
+
+One `ReadWriteOnce` claim per deployment, with the receipt store on it: a change
+receipt that did not survive the restart after it would be a receipt of nothing,
+and a boundary an officer applied that came back as the pack's after a Pod
+reschedule would be a boundary the console only pretended to move.
+
+**The same object in every deployment**, which is what keeps the evidence digest
+one number per listing version: the claim, its name and its mount are in the Pod
+spec and therefore in the digest; what is written inside it is not. The
+`Recreate` strategy and `fsGroup: 1000` the Deployment already carries are what a
+`ReadWriteOnce` claim on a root-owned volume needs.
+
+Everything written here is sealed under the pack's `credentials.stateKey`: a
+volume is outside the TEE and a host operator can read it and rewrite it
+(ADR-010 §3.2). A host operator can still **delete** it, and the platform itself
+wipes the confidential VM's state disk on every boot — which is what the
+officer's export and the published ledger are for.
+*/}}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "cohort-agent.stateClaimName" . }}
+  labels:
+    {{- include "cohort-agent.labels" . | nindent 4 }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- with .Values.state.storageClassName }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ required "state.size is required: the node does not start without somewhere to keep its applied generations" .Values.state.size }}

@@ -61,6 +61,22 @@ neither is a mistake worth failing on rather than a `:latest` nobody declared.
 {{- printf "%s-policies" (include "cohort-agent.fullname" .) -}}
 {{- end -}}
 
+{{- define "cohort-agent.guardrailsSecretName" -}}
+{{- printf "%s-guardrails" (include "cohort-agent.fullname" .) -}}
+{{- end -}}
+
+{{/*
+The applied state's claim (ADR-010 §3.1).
+
+One object, named from the release like everything else, and **the same object in
+every deployment** — which is what keeps it out of the per-organization
+difference: the claim, its name and its mount are in the Pod spec and so in the
+evidence digest; its contents are not.
+*/}}
+{{- define "cohort-agent.stateClaimName" -}}
+{{- printf "%s-state" (include "cohort-agent.fullname" .) -}}
+{{- end -}}
+
 {{- define "cohort-agent.publicConfigName" -}}
 {{- printf "%s-public" (include "cohort-agent.fullname" .) -}}
 {{- end -}}
@@ -74,9 +90,9 @@ neither is a mistake worth failing on rather than a `:latest` nobody declared.
 {{- end -}}
 
 {{/*
-The same security context for all three containers. Nothing here writes to its
-own filesystem: the receipts go to an emptyDir and everything else is read-only
-by design.
+The same security context for all four containers. Nothing here writes to its own
+filesystem: the receipts and the applied state go to the state claim and
+everything else is read-only by design.
 */}}
 {{- define "cohort-agent.containerSecurityContext" -}}
 allowPrivilegeEscalation: false
