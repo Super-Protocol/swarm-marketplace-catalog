@@ -34,7 +34,7 @@ metadata:
 
     Its model calls run inside NeMo Guardrails' input and output rails, configured in the same
     signed pack and recorded on every call.
-  version: "0.2.4"
+  version: "0.2.5"
   category: ai-agents
   sourceRepo: https://github.com/Super-Protocol/cohort-agent
   license: Apache-2.0
@@ -302,15 +302,15 @@ components:
     # this deployment runs.
     images:
       - name: ghcr.io/super-protocol/cohort-agent/gate
-        digest: sha256:a416dfb010ce75da96072a5257343459cef770503bbe237b891d427a361e4cfd
+        digest: sha256:ba07e22c4d9a0303d90cf068990dd94c83e0cf9349b7a856f8b4a4fb8fc7f494
       - name: ghcr.io/super-protocol/cohort-agent/node
-        digest: sha256:bc8f5fe6c41292694adf450fcee29b994f8192463097467ad21e0d8114023bea
+        digest: sha256:373b63056420dc65a88acfe1929237261cdd9e3ab80a7b58ba54aca08db05c64
       - name: ghcr.io/super-protocol/cohort-agent/records-mcp
-        digest: sha256:b6c338db46b95b81f4e409abcd92bc59f97565da94c384623a80146fa1febc7b
+        digest: sha256:fd069a8487817bb0569a2f53902737530e32eada063ca5a43a82d5061eaf1df4
       - name: ghcr.io/super-protocol/cohort-agent/guardrails
         digest: sha256:0d0b09a6e65d8917c9e7d7e91dcc502062df275a76e9c72ae5ff6a7e1fef79c8
       - name: ghcr.io/super-protocol/cohort-agent/dashboard
-        digest: sha256:47b60e0a9e7f5bcd5badb3a15e979463f86cd7210fecb955097c1cc7a9b4dba2
+        digest: sha256:9f0d827af0539636d5683600673d765e9e94dae9767e4acb15ec840b1cff589b
     deployment:
       values:
         base:
@@ -395,19 +395,19 @@ components:
           images:
             gate:
               repository: ghcr.io/super-protocol/cohort-agent/gate
-              digest: sha256:a416dfb010ce75da96072a5257343459cef770503bbe237b891d427a361e4cfd
+              digest: sha256:ba07e22c4d9a0303d90cf068990dd94c83e0cf9349b7a856f8b4a4fb8fc7f494
             node:
               repository: ghcr.io/super-protocol/cohort-agent/node
-              digest: sha256:bc8f5fe6c41292694adf450fcee29b994f8192463097467ad21e0d8114023bea
+              digest: sha256:373b63056420dc65a88acfe1929237261cdd9e3ab80a7b58ba54aca08db05c64
             recordsMcp:
               repository: ghcr.io/super-protocol/cohort-agent/records-mcp
-              digest: sha256:b6c338db46b95b81f4e409abcd92bc59f97565da94c384623a80146fa1febc7b
+              digest: sha256:fd069a8487817bb0569a2f53902737530e32eada063ca5a43a82d5061eaf1df4
             guardrails:
               repository: ghcr.io/super-protocol/cohort-agent/guardrails
               digest: sha256:0d0b09a6e65d8917c9e7d7e91dcc502062df275a76e9c72ae5ff6a7e1fef79c8
             dashboard:
               repository: ghcr.io/super-protocol/cohort-agent/dashboard
-              digest: sha256:47b60e0a9e7f5bcd5badb3a15e979463f86cd7210fecb955097c1cc7a9b4dba2
+              digest: sha256:9f0d827af0539636d5683600673d765e9e94dae9767e4acb15ec840b1cff589b
 
 outputs:
   - id: identityDocument
@@ -530,7 +530,7 @@ evidence:
   # answers the same refusal without an exit code, so a round that trusted it would
   # have deployed these images against `0.2.3`'s declared number
   # (`e343508766db35f1…`) and read `matchesExpected: false` on all five.
-  expectedDigest: "fe9ec6d4d6e0d541808802c2d6d8bc8696d47779556c30c144063c7e431008e8"
+  expectedDigest: "65617c1894f9df14c9606f861c036b6dd7a24c2a1872003f1bba52bc8a5eb60e"
   # ---------------------------------------------------------------------------
   # The exclusions are a property of the chart rather than of the measurement:
   # they name the fields that carry the hostnames the operator chose, which is
